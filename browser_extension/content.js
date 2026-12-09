@@ -1,0 +1,813 @@
+(() => {
+  const WS_URL = "ws://127.0.0.1:8765";
+
+  // Lightweight Hologram Color Themes (Zero-Blur Vector Rendering)
+  const HOLO_THEMES = [
+    {
+      primary: "#00e5c3",
+      secondary: "#38bdf8",
+      core: "#ffffff",
+      beamWidth: 13,
+      coreWidth: 2.6,
+      headScale: 1.0,
+      opacity: 0.92
+    },
+    {
+      primary: "#38bdf8",
+      secondary: "#818cf8",
+      core: "#e0f2fe",
+      beamWidth: 9.5,
+      coreWidth: 1.8,
+      headScale: 0.82,
+      opacity: 0.72
+    },
+    {
+      primary: "#a855f7",
+      secondary: "#ec4899",
+      core: "#fae8ff",
+      beamWidth: 7.5,
+      coreWidth: 1.4,
+      headScale: 0.72,
+      opacity: 0.58
+    }
+  ];
+
+  let ws = null;
+  let reconnectTimer = null;
+  let lastRawFen = "";
+  let lastSentFen = "";
+  let lastBridgeFlipped = false;
+  let currentLines = [];
+  let serverState = { engines: [], active_engine_id: null, settings: { depth: 16, multipv: 2 } };
+  let isConnected = false;
+  let boardStatus = "กำลังค้นหากระดาน...";
+  let cachedBoardEl = null;
+  let resizeObserver = null;
+  let syncScheduled = false;
+
+  let userPrefs = {
+    enabled: true,
+    showEvalBar: true,
+    showBadge: true,
+    turnMode: "auto"
+  };
+
+  chrome.storage.local.get(["enabled", "showEvalBar", "showBadge", "turnMode"], (res) => {
+    if (typeof res.enabled === "boolean") userPrefs.enabled = res.enabled;
+    if (typeof res.showEvalBar === "boolean") userPrefs.showEvalBar = res.showEvalBar;
+    if (typeof res.showBadge === "boolean") userPrefs.showBadge = res.showBadge;
+    if (res.turnMode) userPrefs.turnMode = res.turnMode;
+    updateVisibilityStates();
+  });
+
+  // ---------------------------------------------------------
+  // WebSocket Connection
+  // ---------------------------------------------------------
+  function connectWS() {
+    if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
+      return;
+    }
+    try {
+      ws = new WebSocket(WS_URL);
+    } catch (e) {
+      scheduleReconnect();
+      return;
+    }
+
+    ws.onopen = () => {
+      isConnected = true;
+      ws.send(JSON.stringify({ type: "get_state" }));
+      lastSentFen = "";
+      requestBridgeScan(true);
+    };
+
+    ws.onmessage = (event) => {
+      try {
+        const msg = JSON.parse(event.data);
+        if (msg.type === "state") {
+          serverState = msg;
+          lastSentFen = "";
+          requestBridgeScan(true);
+        } else if (msg.type === "force_rescan") {
+          lastSentFen = "";
+          requestBridgeScan(true);
+        } else if (msg.type === "analysis") {
+          currentLines = msg.lines || [];
+          renderOverlay(currentLines);
+          renderEvalBar(currentLines);
+          renderBadge(currentLines, msg.engine);
+        }
+      } catch (e) {}
+    };
+
+    ws.onclose = () => {
+      isConnected = false;
+      scheduleReconnect();
+    };
+
+    ws.onerror = () => {
+      isConnected = false;
+    };
+  }
+
+  function scheduleReconnect() {
+    if (reconnectTimer) clearTimeout(reconnectTimer);
+    reconnectTimer = setTimeout(connectWS, 2500);
+  }
+
+  // ---------------------------------------------------------
+  // Receive FEN from MAIN World Bridge
+  // ---------------------------------------------------------
+  function applyTurnOverride(fen) {
+    if (!fen) return null;
+    const parts = fen.split(" ");
+    if (parts.length < 2) return fen;
+    if (userPrefs.turnMode === "w" || userPrefs.turnMode === "b") {
+      parts[1] = userPrefs.turnMode;
+    }
+    return parts.join(" ");
+  }
+
+  function submitFenIfNeeded(rawFen, force = false) {
+    if (!userPrefs.enabled && !userPrefs.showEvalBar && !userPrefs.showBadge) {
+      clearOverlay();
+      return;
+    }
+    if (!rawFen) return;
+    lastRawFen = rawFen;
+    const effectiveFen = applyTurnOverride(rawFen);
+    if (!force && effectiveFen === lastSentFen) return;
+
+    lastSentFen = effectiveFen;
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ type: "analyze", fen: effectiveFen }));
+    }
+  }
+
+  function requestBridgeScan(force = false) {
+    if (force) lastSentFen = "";
+    window.postMessage({ source: "CHESS_ENGINE_REQUEST_SCAN" }, "*");
+    if (lastRawFen && force) {
+      submitFenIfNeeded(lastRawFen, true);
+    }
+  }
+
+  window.addEventListener("message", (event) => {
+    if (event.source !== window || event.data?.source !== "CHESS_ENGINE_BRIDGE") {
+      return;
+    }
+    const { fen, flipped, status } = event.data;
+    if (status) {
+      if (fen && (userPrefs.turnMode === "w" || userPrefs.turnMode === "b")) {
+        boardStatus = `อ่านกระดานสำเร็จ (บังคับตา${userPrefs.turnMode === "w" ? "ขาว" : "ดำ"})`;
+      } else {
+        boardStatus = status;
+      }
+    }
+    if (typeof flipped === "boolean" && flipped !== lastBridgeFlipped) {
+      lastBridgeFlipped = flipped;
+      if (currentLines.length > 0) {
+        renderOverlay(currentLines);
+        renderEvalBar(currentLines);
+      }
+    }
+    if (fen) {
+      submitFenIfNeeded(fen, false);
+    }
+  });
+
+  // ---------------------------------------------------------
+  // Cached Pixel-Exact 8x8 Grid Finder (Zero Polling Overhead)
+  // ---------------------------------------------------------
+  function getExactBoardElement() {
+    if (cachedBoardEl && cachedBoardEl.isConnected) {
+      const r = cachedBoardEl.getBoundingClientRect();
+      if (r.width >= 180 && r.height >= 180) {
+        return cachedBoardEl;
+      }
+    }
+
+    const primary = document.querySelectorAll("wc-chess-board, chess-board");
+    for (const el of primary) {
+      const r = el.getBoundingClientRect();
+      if (r.width >= 180 && r.height >= 180) {
+        cachedBoardEl = el;
+        attachResizeObserver(el);
+        return el;
+      }
+    }
+
+    const fallback = Array.from(document.querySelectorAll(".board")).filter((el) => {
+      const id = (el.id || "").toLowerCase();
+      if (id.includes("layout")) return false;
+      const r = el.getBoundingClientRect();
+      return r.width >= 180 && r.height >= 180 && Math.abs(r.width - r.height) <= 8;
+    });
+
+    if (fallback[0]) {
+      cachedBoardEl = fallback[0];
+      attachResizeObserver(fallback[0]);
+      return fallback[0];
+    }
+    return null;
+  }
+
+  function attachResizeObserver(el) {
+    if (resizeObserver) resizeObserver.disconnect();
+    resizeObserver = new ResizeObserver(() => scheduleSyncPosition());
+    resizeObserver.observe(el);
+  }
+
+  function getExactGridRect(board) {
+    if (!board) return null;
+    const inner =
+      board.shadowRoot?.querySelector(".board, svg.coordinates, svg.arrows") ||
+      board.querySelector("svg.coordinates, svg.arrows");
+    if (inner) {
+      const ir = inner.getBoundingClientRect();
+      if (ir.width >= 180 && ir.height >= 180 && Math.abs(ir.width - ir.height) <= 6) {
+        return ir;
+      }
+    }
+    const r = board.getBoundingClientRect();
+    const size = Math.min(r.width, r.height);
+    const left = r.left + (r.width - size) / 2;
+    const top = r.top + (r.height - size) / 2;
+    return { left, top, width: size, height: size };
+  }
+
+  function isBoardFlipped(board) {
+    if (lastBridgeFlipped) return true;
+    if (!board) return false;
+    return (
+      board.classList?.contains("flipped") ||
+      board.getAttribute?.("flipped") === "true"
+    );
+  }
+
+  // ---------------------------------------------------------
+  // Sync Overlay & Side Evaluation Bar Geometry
+  // ---------------------------------------------------------
+  function ensureHologramSvg() {
+    let host = document.getElementById("chess-engine-hologram-host");
+    if (!host) {
+      host = document.createElement("div");
+      host.id = "chess-engine-hologram-host";
+      document.body.appendChild(host);
+    }
+
+    let svg = document.getElementById("chess-engine-overlay-svg");
+    if (!svg) {
+      svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      svg.setAttribute("id", "chess-engine-overlay-svg");
+      svg.setAttribute("viewBox", "0 0 800 800");
+      svg.setAttribute("preserveAspectRatio", "none");
+      host.appendChild(svg);
+    }
+    return { host, svg };
+  }
+
+  function ensureEvalBar() {
+    let bar = document.getElementById("chess-engine-eval-bar");
+    if (!bar) {
+      bar = document.createElement("div");
+      bar.id = "chess-engine-eval-bar";
+      bar.innerHTML = `
+        <div class="eval-fill"></div>
+        <div class="eval-midline"></div>
+        <div class="eval-top-txt"></div>
+        <div class="eval-bot-txt">0.0</div>
+      `;
+      document.body.appendChild(bar);
+    }
+    return bar;
+  }
+
+  function syncOverlayPosition() {
+    syncScheduled = false;
+    const board = getExactBoardElement();
+    const rect = getExactGridRect(board);
+
+    const host = document.getElementById("chess-engine-hologram-host");
+    if (host) {
+      if (!rect || !userPrefs.enabled) {
+        host.style.display = "none";
+      } else {
+        host.style.display = "block";
+        host.style.left = `${rect.left}px`;
+        host.style.top = `${rect.top}px`;
+        host.style.width = `${rect.width}px`;
+        host.style.height = `${rect.height}px`;
+      }
+    }
+
+    const bar = document.getElementById("chess-engine-eval-bar");
+    if (bar) {
+      if (!rect || !userPrefs.showEvalBar) {
+        bar.style.display = "none";
+      } else {
+        bar.style.display = "flex";
+        const barW = 22;
+        const gap = 6;
+        // Place cleanly to the left of the board; if tight on left edge, place to the right
+        let barLeft = rect.left - barW - gap;
+        if (barLeft < 4) {
+          barLeft = rect.left + rect.width + gap;
+        }
+        bar.style.left = `${barLeft}px`;
+        bar.style.top = `${rect.top}px`;
+        bar.style.height = `${rect.height}px`;
+      }
+    }
+  }
+
+  function scheduleSyncPosition() {
+    if (syncScheduled) return;
+    syncScheduled = true;
+    requestAnimationFrame(syncOverlayPosition);
+  }
+
+  window.addEventListener("resize", scheduleSyncPosition, { passive: true });
+  window.addEventListener("scroll", scheduleSyncPosition, { passive: true });
+
+  function updateVisibilityStates() {
+    scheduleSyncPosition();
+    const badge = document.getElementById("chess-engine-eval-badge");
+    if (badge) {
+      badge.style.display = userPrefs.showBadge ? "flex" : "none";
+    }
+  }
+
+  function clearOverlay() {
+    const svg = document.getElementById("chess-engine-overlay-svg");
+    if (svg) svg.innerHTML = "";
+    const host = document.getElementById("chess-engine-hologram-host");
+    if (host) host.style.display = "none";
+  }
+
+  // ---------------------------------------------------------
+  // Side Evaluation Bar Renderer
+  // ---------------------------------------------------------
+  function scoreToWhiteWinPercent(top) {
+    if (!top) return 50;
+    if (top.score_type === "mate") {
+      return top.score > 0 ? 97 : 3;
+    }
+    // Standard Lichess/Stockfish win-percentage sigmoid formula
+    const cp = Math.max(-1000, Math.min(1000, top.score));
+    const winChance = 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * cp)) - 1);
+    return Math.max(4, Math.min(96, winChance));
+  }
+
+  function formatCompactEval(top) {
+    if (!top) return "0.0";
+    if (top.score_type === "mate") {
+      return `M${Math.abs(top.score)}`;
+    }
+    const pawns = Math.abs(top.score / 100);
+    return pawns >= 10 ? pawns.toFixed(0) : pawns.toFixed(1);
+  }
+
+  function renderEvalBar(lines) {
+    if (!userPrefs.showEvalBar) {
+      const existing = document.getElementById("chess-engine-eval-bar");
+      if (existing) existing.style.display = "none";
+      return;
+    }
+
+    const bar = ensureEvalBar();
+    scheduleSyncPosition();
+
+    const board = getExactBoardElement();
+    const flipped = isBoardFlipped(board);
+    bar.classList.toggle("is-flipped", flipped);
+
+    const top = lines?.[0];
+    const whitePct = scoreToWhiteWinPercent(top);
+    const fillPct = flipped ? 100 - whitePct : whitePct;
+
+    const fillEl = bar.querySelector(".eval-fill");
+    const topTxt = bar.querySelector(".eval-top-txt");
+    const botTxt = bar.querySelector(".eval-bot-txt");
+
+    if (fillEl) {
+      fillEl.style.height = `${fillPct.toFixed(1)}%`;
+    }
+
+    const label = formatCompactEval(top);
+    const whiteAdvantage = !top || top.score >= 0;
+
+    if (!flipped) {
+      // Bottom = White, Top = Black
+      if (whiteAdvantage) {
+        topTxt.textContent = "";
+        botTxt.textContent = label;
+      } else {
+        topTxt.textContent = label;
+        botTxt.textContent = "";
+      }
+    } else {
+      // Bottom = Black, Top = White
+      if (!whiteAdvantage) {
+        topTxt.textContent = "";
+        botTxt.textContent = label;
+      } else {
+        topTxt.textContent = label;
+        botTxt.textContent = "";
+      }
+    }
+  }
+
+  // ---------------------------------------------------------
+  // Ultra-Light Clean Hologram Vector Renderer (Zero Lag)
+  // ---------------------------------------------------------
+  function squareToCoords(sq, flipped) {
+    const fileIdx = sq.charCodeAt(0) - "a".charCodeAt(0);
+    const rankIdx = parseInt(sq[1], 10) - 1;
+    const col = flipped ? 7 - fileIdx : fileIdx;
+    const row = flipped ? rankIdx : 7 - rankIdx;
+    return {
+      x: col * 100 + 50,
+      y: row * 100 + 50,
+      col,
+      row
+    };
+  }
+
+  function createSvgEl(tag, attrs = {}) {
+    const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
+    for (const [k, v] of Object.entries(attrs)) {
+      el.setAttribute(k, String(v));
+    }
+    return el;
+  }
+
+  function drawCornerBrackets(group, col, row, color, inset = 7, len = 20, strokeW = 3) {
+    const x0 = col * 100 + inset;
+    const y0 = row * 100 + inset;
+    const x1 = (col + 1) * 100 - inset;
+    const y1 = (row + 1) * 100 - inset;
+
+    const d = [
+      `M ${x0} ${y0 + len} L ${x0} ${y0} L ${x0 + len} ${y0}`,
+      `M ${x1 - len} ${y0} L ${x1} ${y0} L ${x1} ${y0 + len}`,
+      `M ${x0} ${y1 - len} L ${x0} ${y1} L ${x0 + len} ${y1}`,
+      `M ${x1 - len} ${y1} L ${x1} ${y1} L ${x1} ${y1 - len}`
+    ].join(" ");
+
+    group.appendChild(
+      createSvgEl("path", {
+        d,
+        fill: "none",
+        stroke: color,
+        "stroke-width": strokeW,
+        "stroke-linecap": "square"
+      })
+    );
+  }
+
+  function renderHologramSquares(parent, topMove, flipped) {
+    if (!topMove || topMove.length < 4) return;
+    const from = squareToCoords(topMove.slice(0, 2), flipped);
+    const to = squareToCoords(topMove.slice(2, 4), flipped);
+
+    const sqLayer = createSvgEl("g");
+
+    // Source Square: Subtle Translucent Cyan Pad + Corner Brackets
+    sqLayer.appendChild(
+      createSvgEl("rect", {
+        x: from.col * 100 + 5,
+        y: from.row * 100 + 5,
+        width: 90,
+        height: 90,
+        rx: 10,
+        fill: "rgba(0, 229, 195, 0.12)",
+        stroke: "rgba(56, 189, 248, 0.35)",
+        "stroke-width": "1.5"
+      })
+    );
+    drawCornerBrackets(sqLayer, from.col, from.row, "#38bdf8", 8, 15, 2.5);
+
+    // Destination Square: Sleek Target Reticle (No Heavy Filters!)
+    sqLayer.appendChild(
+      createSvgEl("rect", {
+        x: to.col * 100 + 4,
+        y: to.row * 100 + 4,
+        width: 92,
+        height: 92,
+        rx: 11,
+        fill: "rgba(0, 229, 195, 0.16)",
+        stroke: "rgba(0, 229, 195, 0.55)",
+        "stroke-width": "1.5"
+      })
+    );
+    sqLayer.appendChild(
+      createSvgEl("circle", {
+        cx: to.x,
+        cy: to.y,
+        r: 33,
+        fill: "none",
+        stroke: "#00e5c3",
+        "stroke-width": "2",
+        "stroke-dasharray": "14 7",
+        opacity: "0.8"
+      })
+    );
+    drawCornerBrackets(sqLayer, to.col, to.row, "#00e5c3", 6, 20, 3.2);
+
+    parent.appendChild(sqLayer);
+  }
+
+  function renderHologramArrow(parent, defs, item, rankIdx, flipped) {
+    const move = item.move;
+    if (!move || move.length < 4) return;
+    const theme = HOLO_THEMES[Math.min(rankIdx, HOLO_THEMES.length - 1)];
+
+    const from = squareToCoords(move.slice(0, 2), flipped);
+    const to = squareToCoords(move.slice(2, 4), flipped);
+
+    const dCol = Math.abs(to.col - from.col);
+    const dRow = Math.abs(to.row - from.row);
+    const isKnight = (dCol === 1 && dRow === 2) || (dCol === 2 && dRow === 1);
+
+    let ctrlX = (from.x + to.x) / 2;
+    let ctrlY = (from.y + to.y) / 2;
+    if (isKnight) {
+      if (dRow === 2) {
+        ctrlX = from.x;
+        ctrlY = to.y;
+      } else {
+        ctrlX = to.x;
+        ctrlY = from.y;
+      }
+      ctrlX = (from.x + to.x) * 0.275 + ctrlX * 0.45;
+      ctrlY = (from.y + to.y) * 0.275 + ctrlY * 0.45;
+    }
+
+    const tx = to.x - ctrlX;
+    const ty = to.y - ctrlY;
+    const tDist = Math.hypot(tx, ty) || 1;
+    const ux = tx / tDist;
+    const uy = ty / tDist;
+
+    const startOffset = 14;
+    const fDist = Math.hypot(ctrlX - from.x, ctrlY - from.y) || 1;
+    const sx = from.x + ((ctrlX - from.x) / fDist) * startOffset;
+    const sy = from.y + ((ctrlY - from.y) / fDist) * startOffset;
+
+    const tipPullback = 10;
+    const tipX = to.x - ux * tipPullback;
+    const tipY = to.y - uy * tipPullback;
+
+    const headLen = 34 * theme.headScale;
+    const shaftEndX = tipX - ux * (headLen * 0.68);
+    const shaftEndY = tipY - uy * (headLen * 0.68);
+
+    const pathD = isKnight
+      ? `M ${sx.toFixed(1)} ${sy.toFixed(1)} Q ${ctrlX.toFixed(1)} ${ctrlY.toFixed(1)} ${shaftEndX.toFixed(1)} ${shaftEndY.toFixed(1)}`
+      : `M ${sx.toFixed(1)} ${sy.toFixed(1)} L ${shaftEndX.toFixed(1)} ${shaftEndY.toFixed(1)}`;
+
+    const gradId = `holo-grad-${rankIdx}`;
+    const grad = createSvgEl("linearGradient", {
+      id: gradId,
+      gradientUnits: "userSpaceOnUse",
+      x1: sx,
+      y1: sy,
+      x2: tipX,
+      y2: tipY
+    });
+    grad.appendChild(createSvgEl("stop", { offset: "0%", "stop-color": theme.secondary, "stop-opacity": "0.45" }));
+    grad.appendChild(createSvgEl("stop", { offset: "65%", "stop-color": theme.primary, "stop-opacity": "0.90" }));
+    grad.appendChild(createSvgEl("stop", { offset: "100%", "stop-color": theme.core, "stop-opacity": "0.98" }));
+    defs.appendChild(grad);
+
+    const group = createSvgEl("g", { opacity: theme.opacity });
+
+    // Soft Outer Rim (fast single stroke, no blur filter)
+    group.appendChild(
+      createSvgEl("path", {
+        d: pathD,
+        fill: "none",
+        stroke: theme.primary,
+        "stroke-width": theme.beamWidth + 6,
+        "stroke-linecap": "round",
+        opacity: "0.22"
+      })
+    );
+
+    // Main Hologram Beam
+    group.appendChild(
+      createSvgEl("path", {
+        d: pathD,
+        fill: "none",
+        stroke: `url(#${gradId})`,
+        "stroke-width": theme.beamWidth,
+        "stroke-linecap": "round"
+      })
+    );
+
+    // Crisp Laser Center Line
+    group.appendChild(
+      createSvgEl("path", {
+        d: pathD,
+        fill: "none",
+        stroke: theme.core,
+        "stroke-width": theme.coreWidth,
+        "stroke-linecap": "round",
+        opacity: "0.85"
+      })
+    );
+
+    // Cyber-Chevron Arrowhead
+    const angleDeg = (Math.atan2(uy, ux) * 180) / Math.PI;
+    const sc = theme.headScale;
+    const headGroup = createSvgEl("g", {
+      transform: `translate(${tipX.toFixed(1)}, ${tipY.toFixed(1)}) rotate(${angleDeg.toFixed(2)}) scale(${sc})`
+    });
+
+    headGroup.appendChild(
+      createSvgEl("polygon", {
+        points: "2,0 -34,-18 -24,0 -34,18",
+        fill: theme.primary,
+        stroke: theme.core,
+        "stroke-width": "1.5",
+        "stroke-linejoin": "round"
+      })
+    );
+    headGroup.appendChild(
+      createSvgEl("polygon", {
+        points: "-3,0 -25,-10 -19,0 -25,10",
+        fill: theme.core,
+        opacity: "0.82"
+      })
+    );
+
+    group.appendChild(headGroup);
+    parent.appendChild(group);
+
+    // Clean Floating Tag for Best Move (#1)
+    if (rankIdx === 0) {
+      const scoreText =
+        item.score_type === "mate"
+          ? `M${item.score}`
+          : `${item.score >= 0 ? "+" : ""}${(item.score / 100).toFixed(2)}`;
+      const label = `${move.slice(0, 2)}→${move.slice(2, 4)} · ${scoreText}`;
+
+      const pillW = 118;
+      const pillH = 24;
+      let px = to.x - pillW / 2;
+      let py = to.row === 0 ? to.y + 42 : to.y - 62;
+      px = Math.max(8, Math.min(800 - pillW - 8, px));
+      py = Math.max(8, Math.min(800 - pillH - 8, py));
+
+      const hud = createSvgEl("g", { transform: `translate(${px.toFixed(1)}, ${py.toFixed(1)})` });
+      hud.appendChild(
+        createSvgEl("rect", {
+          x: 0,
+          y: 0,
+          width: pillW,
+          height: pillH,
+          rx: 6,
+          fill: "rgba(11, 17, 32, 0.90)",
+          stroke: "#00e5c3",
+          "stroke-width": "1.4"
+        })
+      );
+      const txt = createSvgEl("text", {
+        x: pillW / 2,
+        y: 16.2,
+        "text-anchor": "middle",
+        fill: "#f8fafc",
+        "font-family": "Consolas, 'Segoe UI', monospace",
+        "font-size": "13",
+        "font-weight": "bold"
+      });
+      txt.textContent = label;
+      hud.appendChild(txt);
+      parent.appendChild(hud);
+    }
+  }
+
+  function renderOverlay(lines) {
+    const board = getExactBoardElement();
+    if (!board || !userPrefs.enabled) {
+      clearOverlay();
+      return;
+    }
+
+    const { svg } = ensureHologramSvg();
+    scheduleSyncPosition();
+    svg.innerHTML = "";
+
+    if (!lines || lines.length === 0) return;
+
+    const defs = createSvgEl("defs");
+    svg.appendChild(defs);
+
+    const flipped = isBoardFlipped(board);
+    renderHologramSquares(svg, lines[0]?.move, flipped);
+
+    const topLines = lines.slice(0, 3);
+    for (let i = topLines.length - 1; i >= 0; i--) {
+      const rankIdx = Math.min((topLines[i].rank || i + 1) - 1, HOLO_THEMES.length - 1);
+      renderHologramArrow(svg, defs, topLines[i], rankIdx, flipped);
+    }
+  }
+
+  // ---------------------------------------------------------
+  // Bottom Evaluation Pill
+  // ---------------------------------------------------------
+  function ensureBadge() {
+    let badge = document.getElementById("chess-engine-eval-badge");
+    if (!badge) {
+      badge = document.createElement("div");
+      badge.id = "chess-engine-eval-badge";
+      document.body.appendChild(badge);
+    }
+    return badge;
+  }
+
+  function renderBadge(lines, engine) {
+    if (!userPrefs.showBadge) {
+      const existing = document.getElementById("chess-engine-eval-badge");
+      if (existing) existing.style.display = "none";
+      return;
+    }
+    const badge = ensureBadge();
+    badge.style.display = "flex";
+    const top = lines[0];
+    if (!top) {
+      badge.innerHTML = `<span class="holo-dot"></span><span class="eval-meta">${boardStatus}</span>`;
+      return;
+    }
+    const scoreText =
+      top.score_type === "mate"
+        ? `M${top.score}`
+        : `${top.score >= 0 ? "+" : ""}${(top.score / 100).toFixed(2)}`;
+    const engName = engine?.name || "Engine";
+    badge.innerHTML = `
+      <span class="holo-dot"></span>
+      <span class="eval-score">${scoreText}</span>
+      <span class="eval-move">${top.move}</span>
+      <span class="eval-meta">D${top.depth} · ${engName}</span>
+    `;
+  }
+
+  // ---------------------------------------------------------
+  // Popup Communication
+  // ---------------------------------------------------------
+  chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+    if (msg.type === "GET_STATUS") {
+      requestBridgeScan(false);
+      sendResponse({
+        connected: isConnected,
+        boardStatus,
+        prefs: userPrefs,
+        serverState,
+        lines: currentLines
+      });
+      return true;
+    }
+
+    if (msg.type === "FORCE_ANALYZE") {
+      requestBridgeScan(true);
+      sendResponse({ ok: true, boardStatus });
+      return true;
+    }
+
+    if (msg.type === "UPDATE_PREFS") {
+      Object.assign(userPrefs, msg.prefs);
+      chrome.storage.local.set(userPrefs);
+      updateVisibilityStates();
+      if (!userPrefs.enabled) {
+        clearOverlay();
+      } else {
+        renderOverlay(currentLines);
+      }
+      if (userPrefs.showEvalBar) {
+        renderEvalBar(currentLines);
+      }
+      if (userPrefs.enabled || userPrefs.showEvalBar || userPrefs.showBadge) {
+        requestBridgeScan(true);
+      }
+      sendResponse({ ok: true });
+      return true;
+    }
+
+    if (msg.type === "SEND_SERVER") {
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify(msg.payload));
+        if (msg.payload.type === "select_engine" || msg.payload.type === "update_settings") {
+          setTimeout(() => requestBridgeScan(true), 250);
+        }
+        sendResponse({ ok: true });
+      } else {
+        sendResponse({ ok: false });
+      }
+      return true;
+    }
+  });
+
+  connectWS();
+  setTimeout(() => requestBridgeScan(true), 400);
+})();

@@ -1,0 +1,56 @@
+{
+  "manifest_version": 3,
+  "name": "Chess.com Local Engine Overlay",
+  "version": "1.6.0",
+  "description": "Lightweight zero-lag Chess.com local UCI engine overlay with side evaluation bar.",
+  "permissions": [
+    "storage",
+    "activeTab"
+  ],
+  "host_permissions": [
+    "https://www.chess.com/*",
+    "https://chess.com/*"
+  ],
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://www.chess.com/*",
+        "https://chess.com/*"
+      ],
+      "js": [
+        "page_bridge.js"
+      ],
+      "world": "MAIN",
+      "all_frames": false,
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://www.chess.com/*",
+        "https://chess.com/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "css": [
+        "styles.css"
+      ],
+      "world": "ISOLATED",
+      "all_frames": false,
+      "run_at": "document_idle"
+    }
+  ]
+}

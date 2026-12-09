@@ -1,0 +1,138 @@
+#chess-engine-hologram-host {
+  position: fixed !important;
+  pointer-events: none !important;
+  z-index: 99998 !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: none !important;
+  background: transparent !important;
+  overflow: visible !important;
+}
+
+#chess-engine-overlay-svg {
+  width: 100% !important;
+  height: 100% !important;
+  display: block !important;
+  pointer-events: none !important;
+  overflow: visible !important;
+}
+
+/* Sleek Side Evaluation Bar */
+#chess-engine-eval-bar {
+  position: fixed !important;
+  width: 22px !important;
+  background: #141923 !important;
+  border: 1px solid rgba(56, 189, 248, 0.38) !important;
+  border-radius: 6px !important;
+  overflow: hidden !important;
+  pointer-events: none !important;
+  z-index: 99998 !important;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.45) !important;
+  display: none;
+  flex-direction: column;
+  justify-content: space-between;
+  font-family: 'Consolas', 'Segoe UI', system-ui, sans-serif !important;
+}
+
+#chess-engine-eval-bar .eval-fill {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 50%;
+  background: linear-gradient(180deg, #e2e8f0 0%, #f8fafc 100%);
+  transition: height 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+#chess-engine-eval-bar.is-flipped .eval-fill {
+  background: linear-gradient(180deg, #0f172a 0%, #1e293b 100%);
+}
+
+#chess-engine-eval-bar.is-flipped {
+  background: #f1f5f9 !important;
+}
+
+#chess-engine-eval-bar .eval-midline {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 1.5px;
+  background: rgba(0, 229, 195, 0.65);
+  z-index: 2;
+}
+
+#chess-engine-eval-bar .eval-top-txt,
+#chess-engine-eval-bar .eval-bot-txt {
+  position: relative;
+  z-index: 3;
+  font-size: 9.5px;
+  font-weight: 800;
+  text-align: center;
+  padding: 4px 1px;
+  line-height: 1.05;
+  letter-spacing: -0.3px;
+}
+
+#chess-engine-eval-bar .eval-top-txt {
+  color: #cbd5e1;
+}
+
+#chess-engine-eval-bar .eval-bot-txt {
+  color: #0f172a;
+}
+
+#chess-engine-eval-bar.is-flipped .eval-top-txt {
+  color: #0f172a;
+}
+
+#chess-engine-eval-bar.is-flipped .eval-bot-txt {
+  color: #e2e8f0;
+}
+
+/* Lightweight Bottom HUD Pill */
+#chess-engine-eval-badge {
+  position: fixed;
+  bottom: 16px;
+  right: 16px;
+  background: rgba(11, 17, 32, 0.92);
+  color: #e0f2fe;
+  border: 1px solid rgba(0, 229, 195, 0.45);
+  border-radius: 10px;
+  padding: 7px 13px;
+  font-family: 'Consolas', 'Segoe UI', system-ui, sans-serif;
+  font-size: 12.5px;
+  z-index: 999999;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4);
+  pointer-events: none;
+  display: flex;
+  gap: 9px;
+  align-items: center;
+}
+
+#chess-engine-eval-badge .holo-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #00e5c3;
+}
+
+#chess-engine-eval-badge .eval-score {
+  font-weight: 800;
+  color: #00e5c3;
+  font-size: 14px;
+}
+
+#chess-engine-eval-badge .eval-move {
+  font-weight: 700;
+  color: #ffffff;
+  background: rgba(0, 229, 195, 0.14);
+  border: 1px solid rgba(0, 229, 195, 0.32);
+  padding: 1px 6px;
+  border-radius: 5px;
+}
+
+#chess-engine-eval-badge .eval-meta {
+  color: #94a3b8;
+  font-size: 11px;
+}
