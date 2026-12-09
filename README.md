@@ -1,12 +1,23 @@
 # Chess Engine Studio & Chess.com Overlay (v1.7.0)
 
-## วิธีเปิดใช้งานแบบคลิกเดียว (ไม่ต้องเปิด Terminal)
-1. ดับเบิลคลิกไฟล์ **`Start_Chess_Engine_Studio.vbs`** (หน้าต่างโปรแกรมจะเปิดขึ้นทันทีโดยไม่มีหน้าต่างดำ)
-2. กดปุ่ม **`🖥 สร้างไอคอนหน้าจอ`** มุมขวาบนของโปรแกรม เพื่อวางทางลัดไว้บน Desktop สำหรับเปิดใช้งานครั้งต่อไปในคลิกเดียว
+[English](#english) | [ภาษาไทย](#ภาษาไทย)
 
-## การตั้งค่าเอนจินและ Personality
-- กดปุ่ม **`+`** ด้านบนซ้ายเพื่อเลือกไฟล์เอนจิน (`.exe`) เช่น **Stockfish**, **Maia (Lc0)**, **RubiChess**, **Rodent NNUE**
-- ด้านขวามือจะดึงตัวเลือกทั้งหมดของเอนจินนั้นมาแสดงอัตโนมัติ:
-  - **General settings:** แก้ชื่อ, เวอร์ชัน, และค่า ELO
-  - **Search settings:** เลือกรูปแบบการคิดได้ทั้ง **Depth**, **Time (วินาที)**, หรือ **Nodes** (เช่นตั้ง `Nodes = 3` สำหรับ Rodent / Maia)
-  - **Advanced settings:** ปรับค่า `Hash`, `Threads`, `MultiPV`, `UCI_LimitStrength`, `UCI_Elo`, `PersonalityFile`, `WeightsFile`, `NNUE`, `Taunting`, `UseBook` ฯลฯ ได้ครบทุกตัวเลือก
+---
+
+## English
+
+A local UCI chess engine manager (**Chess Engine Studio**) paired with a browser extension to analyze positions, display a real-time evaluation bar, and draw best-move arrows directly on **Chess.com**.
+
+### Prerequisites
+
+* **Python 3** installed on your system (make sure `Add Python to PATH` is checked during installation).
+* **UCI Chess Engine binaries (`.exe`)** such as Stockfish, Maia (Lc0), RubiChess, or Rodent NNUE.
+* **Web Browser:** Google Chrome or Microsoft Edge.
+
+### Step 1: Download & Setup
+
+1. Download the latest `.zip` archive from the **Releases** page on the right and extract it to your computer.
+2. Open the `local_engine_server` folder, right-click inside an empty space, and select **Open in Terminal** (or navigate to this folder in Command Prompt).
+3. Run the following command to install the required dependency (first time only):
+   ```bash
+   pip install -r requirements.txt
