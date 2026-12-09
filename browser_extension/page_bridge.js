@@ -223,6 +223,6 @@
     }
   });
 
-  setInterval(() => readAndPostBoard(false), 650);
+  setInterval(() => readAndPostBoard(false), 100);
   setTimeout(() => readAndPostBoard(true), 300);
 })();
