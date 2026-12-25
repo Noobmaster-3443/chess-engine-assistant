@@ -64,7 +64,106 @@
     if (bar) bar.setAttribute("data-theme", key);
     const badge = document.getElementById("chess-engine-eval-badge");
     if (badge) badge.setAttribute("data-theme", key);
+    const toast = document.getElementById("chess-engine-toast");
+    if (toast) toast.setAttribute("data-theme", key);
   }
+
+  let toastTimer = null;
+
+  function showEngineToast(title, chipText = "") {
+    let toast = document.getElementById("chess-engine-toast");
+    if (!toast) {
+      toast = document.createElement("div");
+      toast.id = "chess-engine-toast";
+      toast.setAttribute("role", "status");
+      toast.setAttribute("aria-live", "polite");
+      document.body.appendChild(toast);
+    }
+    toast.setAttribute("data-theme", getActiveThemeKey());
+    toast.textContent = "";
+
+    const icon = document.createElement("span");
+    icon.className = "toast-icon";
+    icon.setAttribute("aria-hidden", "true");
+    icon.textContent = "⚡";
+    toast.appendChild(icon);
+
+    const titleEl = document.createElement("span");
+    titleEl.className = "toast-title";
+    titleEl.textContent = title;
+    toast.appendChild(titleEl);
+
+    if (chipText) {
+      const chip = document.createElement("span");
+      chip.className = "toast-chip";
+      chip.textContent = chipText;
+      toast.appendChild(chip);
+    }
+
+    // Force reflow so rapid consecutive switches animate cleanly
+    void toast.offsetWidth;
+    toast.classList.add("is-visible");
+
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => {
+      toast.classList.remove("is-visible");
+    }, 2400);
+  }
+
+  function formatKeyEventCombo(e) {
+    const key = e.key || "";
+    if (["Shift", "Control", "Alt", "Meta"].includes(key)) return null;
+    const parts = [];
+    if (e.ctrlKey) parts.push("Ctrl");
+    if (e.altKey) parts.push("Alt");
+    if (e.shiftKey) parts.push("Shift");
+    if (e.metaKey) parts.push("Win");
+
+    let keyName = key;
+    if (keyName === " ") keyName = "Space";
+    else if (keyName.length === 1) keyName = keyName.toUpperCase();
+    else if (/^F\d{1,2}$/i.test(keyName)) keyName = keyName.toUpperCase();
+    else if (e.code && e.code.startsWith("Digit")) keyName = e.code.slice(5);
+    else if (e.code && e.code.startsWith("Key")) keyName = e.code.slice(3).toUpperCase();
+
+    parts.push(keyName);
+    return parts.join("+");
+  }
+
+  window.addEventListener("keydown", (e) => {
+    if (e.repeat) return;
+    const target = e.target;
+    if (
+      target &&
+      (target.tagName === "INPUT" ||
+        target.tagName === "TEXTAREA" ||
+        target.tagName === "SELECT" ||
+        target.isContentEditable)
+    ) {
+      return;
+    }
+    const keybinds = serverState?.keybinds || [];
+    if (!keybinds.length) return;
+    const combo = formatKeyEventCombo(e);
+    if (!combo) return;
+    const norm = combo.toLowerCase();
+    const matched = keybinds.find(
+      (kb) => kb.engine_id && String(kb.key || "").trim().toLowerCase() === norm
+    );
+    if (!matched) return;
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      e.preventDefault();
+      ws.send(
+        JSON.stringify({
+          type: "select_engine",
+          engine_id: matched.engine_id,
+          slot: matched.slot,
+          key: matched.key,
+          source: "extension"
+        })
+      );
+    }
+  });
 
   let ws = null;
   let reconnectTimer = null;
@@ -135,6 +234,14 @@
           }
           lastSentFen = "";
           requestBridgeScan(true);
+        } else if (msg.type === "engine_switched") {
+          const engName = msg.engine?.name || "Engine";
+          const prefix = msg.changed === false ? "ใช้งานอยู่:" : "สลับเอนจิน →";
+          const chipParts = [];
+          if (msg.slot) chipParts.push(`Slot ${msg.slot}`);
+          if (msg.key) chipParts.push(msg.key);
+          if (msg.engine?.elo) chipParts.push(`ELO ${msg.engine.elo}`);
+          showEngineToast(`${prefix} ${engName}`, chipParts.join(" · "));
         } else if (msg.type === "force_rescan") {
           lastSentFen = "";
           requestBridgeScan(true);
