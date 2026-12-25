@@ -378,6 +378,65 @@
     .swatch-lichess  { background: linear-gradient(90deg, #161512 45%, #d97706 45%); }
     .swatch-pearl    { background: linear-gradient(90deg, #f1f5f9 45%, #059669 45%); border-color: rgba(15, 23, 42, 0.2); }
 
+    /* Quick Slot Keybind Pills */
+    .slots-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 6px;
+    }
+
+    .slot-btn {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      padding: 6px 8px;
+      background: var(--bg-input);
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      color: var(--text-main);
+      font-size: 11px;
+      font-family: inherit;
+      cursor: pointer;
+      min-width: 0;
+      transition: border-color 0.15s ease, background 0.15s ease;
+    }
+
+    .slot-btn:hover {
+      background: var(--bg-hover);
+      border-color: var(--border-strong);
+    }
+
+    .slot-btn.active {
+      border-color: var(--accent);
+      background: var(--accent-soft);
+      color: var(--accent-text);
+    }
+
+    .slot-name {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      font-weight: 600;
+    }
+
+    .slot-key {
+      font-family: 'Consolas', monospace;
+      font-size: 9.5px;
+      font-weight: 700;
+      padding: 1px 5px;
+      border-radius: 4px;
+      background: var(--bg-card);
+      border: 1px solid var(--border-strong);
+      color: var(--text-sub);
+      flex-shrink: 0;
+    }
+
+    .slot-btn.active .slot-key {
+      border-color: var(--accent-border);
+      color: var(--accent-text);
+    }
+
     /* Primary Button */
     button#analyzeNowBtn {
       width: 100%;
@@ -559,6 +618,13 @@
         <input type="number" id="multipvInput" min="1" max="3" value="2" />
       </div>
     </div>
+  </section>
+
+  <section class="card" id="slotsCard" style="display:none;" aria-label="สล็อตคีย์ลัดสลับเอนจิน">
+    <div class="card-label">
+      <span>Quick Slots (Keybinds)</span>
+    </div>
+    <div class="slots-grid" id="slotsGrid"></div>
   </section>
 
   <section class="card" aria-label="เลือกธีม">

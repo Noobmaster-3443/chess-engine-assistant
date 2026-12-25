@@ -21,7 +21,8 @@
    Theme Tokens for On-Board Evaluation Bar & HUD Badge
    --------------------------------------------------------- */
 #chess-engine-eval-bar,
-#chess-engine-eval-badge {
+#chess-engine-eval-badge,
+#chess-engine-toast {
   --ce-bg: rgba(13, 15, 20, 0.90);
   --ce-border: rgba(16, 185, 129, 0.48);
   --ce-midline: rgba(16, 185, 129, 0.72);
@@ -37,7 +38,8 @@
 }
 
 #chess-engine-eval-bar[data-theme="midnight"],
-#chess-engine-eval-badge[data-theme="midnight"] {
+#chess-engine-eval-badge[data-theme="midnight"],
+#chess-engine-toast[data-theme="midnight"] {
   --ce-bg: rgba(9, 13, 22, 0.92);
   --ce-border: rgba(56, 189, 248, 0.50);
   --ce-midline: rgba(56, 189, 248, 0.72);
@@ -51,7 +53,8 @@
 }
 
 #chess-engine-eval-bar[data-theme="lichess"],
-#chess-engine-eval-badge[data-theme="lichess"] {
+#chess-engine-eval-badge[data-theme="lichess"],
+#chess-engine-toast[data-theme="lichess"] {
   --ce-bg: rgba(22, 21, 18, 0.93);
   --ce-border: rgba(217, 119, 6, 0.52);
   --ce-midline: rgba(245, 158, 11, 0.72);
@@ -67,7 +70,8 @@
 }
 
 #chess-engine-eval-bar[data-theme="pearl"],
-#chess-engine-eval-badge[data-theme="pearl"] {
+#chess-engine-eval-badge[data-theme="pearl"],
+#chess-engine-toast[data-theme="pearl"] {
   --ce-bg: rgba(255, 255, 255, 0.94);
   --ce-border: rgba(5, 150, 105, 0.48);
   --ce-midline: rgba(5, 150, 105, 0.65);
@@ -208,9 +212,68 @@
   font-weight: 600;
 }
 
+/* Engine Switch Toast Notification */
+#chess-engine-toast {
+  position: fixed;
+  top: 20px;
+  left: 50%;
+  transform: translate(-50%, -14px);
+  opacity: 0;
+  background: var(--ce-bg);
+  color: var(--ce-text);
+  border: 1px solid var(--ce-border);
+  border-radius: 12px;
+  padding: 9px 16px;
+  font-family: 'Segoe UI', system-ui, sans-serif;
+  font-size: 13px;
+  font-weight: 600;
+  z-index: 1000000;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.42);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  transition: opacity 0.2s ease, transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+#chess-engine-toast.is-visible {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+#chess-engine-toast .toast-icon {
+  color: var(--ce-accent-text);
+  font-size: 14px;
+}
+
+#chess-engine-toast .toast-title {
+  color: var(--ce-text);
+  font-weight: 700;
+}
+
+#chess-engine-toast .toast-chip {
+  font-family: 'Consolas', 'Segoe UI', monospace;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--ce-accent-text);
+  background: var(--ce-chip-bg);
+  border: 1px solid var(--ce-chip-border);
+  border-radius: 6px;
+  padding: 2px 7px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #chess-engine-toast {
+    transition: none;
+  }
+}
+
 @media (forced-colors: active) {
   #chess-engine-eval-bar,
-  #chess-engine-eval-badge {
+  #chess-engine-eval-badge,
+  #chess-engine-toast {
     border: 2px solid CanvasText !important;
   }
 }

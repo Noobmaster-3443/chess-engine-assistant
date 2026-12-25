@@ -16,6 +16,7 @@ from engine_manager import (
     prettify_engine_name,
     probe_uci_engine_sync,
 )
+from hotkey_manager import GlobalHotkeyManager, parse_hotkey_combo
 
 
 # ---------------------------------------------------------
@@ -208,11 +209,21 @@ class EngineStudioApp:
         self.inspector_vars: Dict[str, Any] = {}
         self.option_widget_vars: Dict[str, Any] = {}
         self._save_flash_job: Optional[str] = None
+        self._toast_hide_job: Optional[str] = None
+        self._toast_frame: Optional[tk.Frame] = None
+        self._keybind_recording = False
+
+        # Global OS-level hotkey listener (Windows RegisterHotKey)
+        self.hotkey_mgr = GlobalHotkeyManager(
+            on_trigger=self._on_global_hotkey,
+            on_log=self.log,
+        )
 
         self.async_thread = threading.Thread(target=self._run_async_loop, daemon=True)
         self.async_thread.start()
 
         self._build_gui()
+        self._sync_hotkeys()
 
     def _run_async_loop(self):
         asyncio.set_event_loop(self.loop)
@@ -264,12 +275,24 @@ class EngineStudioApp:
 
         elif msg_type == "select_engine":
             engine_id = data.get("engine_id")
-            if engine_id and self.config.set_active_engine(engine_id):
-                self.selected_engine_id = engine_id
-                await self.engine_mgr.start_active_engine()
+            if engine_id and self.config.get_engine(engine_id):
+                await self._switch_engine_with_notify(
+                    engine_id=engine_id,
+                    slot=data.get("slot"),
+                    key=data.get("key", ""),
+                    source=data.get("source", "ui"),
+                )
+
+        elif msg_type == "update_keybinds":
+            kbs = data.get("keybinds")
+            if isinstance(kbs, list):
+                self.config.set_keybinds(kbs)
+                if "global_hotkeys" in data:
+                    self.config.data["settings"]["global_hotkeys"] = bool(data["global_hotkeys"])
+                    self.config.save()
+                self._sync_hotkeys()
                 self._refresh_all_safe()
                 await self._broadcast(self._build_state_payload())
-                await self.engine_mgr.reanalyze_last()
 
         elif msg_type == "update_settings":
             updates: Dict[str, Any] = {}
@@ -281,10 +304,14 @@ class EngineStudioApp:
                         pass
             if "theme" in data and str(data["theme"]) in THEMES:
                 updates["theme"] = str(data["theme"])
+            if "global_hotkeys" in data:
+                updates["global_hotkeys"] = bool(data["global_hotkeys"])
             if updates:
                 self.config.update_settings(**updates)
                 if "theme" in updates and updates["theme"] != self.theme_key:
                     self._apply_theme_safe(updates["theme"], broadcast=False)
+                if "global_hotkeys" in updates:
+                    self._sync_hotkeys()
                 await self.engine_mgr.apply_options()
                 self._refresh_inspector_safe()
                 await self._broadcast(self._build_state_payload())
@@ -299,7 +326,451 @@ class EngineStudioApp:
                 **self.config.data["settings"],
                 "theme": self.theme_key,
             },
+            "keybinds": self.config.get_keybinds(),
         }
+
+    # ---------------------------------------------------------
+    # Keybind Slots, Global Hotkeys & Notifications
+    # ---------------------------------------------------------
+    def _sync_hotkeys(self):
+        enabled = bool(self.config.data.get("settings", {}).get("global_hotkeys", True))
+        self.hotkey_mgr.register_slots(self.config.get_keybinds(), enabled=enabled)
+
+    def _get_engine_slot_badges(self, engine_id: str) -> List[str]:
+        badges: List[str] = []
+        for kb in self.config.get_keybinds():
+            if kb.get("engine_id") == engine_id and kb.get("key"):
+                badges.append(str(kb["key"]))
+        return badges
+
+    def _on_global_hotkey(self, slot_num: int):
+        if hasattr(self, "root"):
+            self.root.after(0, lambda s=slot_num: self._trigger_slot_switch(s, source="hotkey"))
+
+    def _trigger_slot_switch(self, slot_num: int, source: str = "hotkey"):
+        target = next((kb for kb in self.config.get_keybinds() if int(kb.get("slot", 0)) == slot_num), None)
+        if not target:
+            return
+        eng_id = target.get("engine_id", "")
+        key_label = target.get("key", "")
+        if not eng_id:
+            self._show_toast(f"Slot {slot_num} ({key_label}) ยังไม่ได้ตั้งค่าเอนจิน", is_warning=True)
+            return
+        eng = self.config.get_engine(eng_id)
+        if not eng:
+            self._show_toast(f"ไม่พบเอนจินใน Slot {slot_num}", is_warning=True)
+            return
+        self.selected_engine_id = eng_id
+        asyncio.run_coroutine_threadsafe(
+            self._switch_engine_with_notify(eng_id, slot=slot_num, key=key_label, source=source),
+            self.loop,
+        )
+
+    async def _switch_engine_with_notify(
+        self,
+        engine_id: str,
+        slot: Optional[int] = None,
+        key: str = "",
+        source: str = "ui",
+    ):
+        eng = self.config.get_engine(engine_id)
+        if not eng:
+            return
+        prev_id = self.config.data.get("active_engine_id")
+        changed = prev_id != engine_id
+        self.selected_engine_id = engine_id
+        if changed:
+            self.config.set_active_engine(engine_id)
+            await self.engine_mgr.start_active_engine()
+            await self.engine_mgr.reanalyze_last()
+        self._refresh_all_safe()
+        await self._broadcast(self._build_state_payload())
+
+        slot_txt = f"Slot {slot}" if slot else ""
+        if key:
+            slot_txt = f"{slot_txt} · {key}".strip(" ·")
+        title = f"สลับเอนจิน → {eng['name']}" if changed else f"ใช้งานอยู่: {eng['name']}"
+        if slot_txt:
+            title = f"{title} ({slot_txt})"
+        self._show_toast_safe(title)
+        self.log(f"[{source}] {title}")
+
+        await self._broadcast({
+            "type": "engine_switched",
+            "engine": eng,
+            "slot": slot,
+            "key": key,
+            "changed": changed,
+            "source": source,
+        })
+
+    def _show_toast_safe(self, message: str, is_warning: bool = False):
+        if hasattr(self, "root"):
+            self.root.after(0, lambda: self._show_toast(message, is_warning=is_warning))
+
+    def _show_toast(self, message: str, is_warning: bool = False):
+        if not hasattr(self, "root") or not self.root.winfo_exists():
+            return
+        t = self.t
+        if self._toast_hide_job:
+            try:
+                self.root.after_cancel(self._toast_hide_job)
+            except Exception:
+                pass
+            self._toast_hide_job = None
+        if self._toast_frame and self._toast_frame.winfo_exists():
+            self._toast_frame.destroy()
+
+        border_col = t["danger"] if is_warning else t["accent"]
+        bg_col = t["danger_soft"] if is_warning else t["accent_soft"]
+        fg_col = t["danger"] if is_warning else t["accent_soft_fg"]
+        icon_txt = "⚠" if is_warning else "⚡"
+
+        frame = tk.Frame(
+            self.root,
+            bg=bg_col,
+            highlightbackground=border_col,
+            highlightthickness=2,
+            padx=14,
+            pady=8,
+        )
+        tk.Label(
+            frame,
+            text=f"{icon_txt}  {message}",
+            bg=bg_col,
+            fg=fg_col,
+            font=("Segoe UI", 9, "bold"),
+        ).pack(side="left")
+
+        frame.place(relx=0.5, rely=1.0, y=-46, anchor="s")
+        frame.lift()
+        self._toast_frame = frame
+        self._toast_hide_job = self.root.after(2600, self._hide_toast)
+
+    def _hide_toast(self):
+        self._toast_hide_job = None
+        if self._toast_frame and self._toast_frame.winfo_exists():
+            self._toast_frame.destroy()
+        self._toast_frame = None
+
+    def _on_window_keypress(self, event):
+        if self._keybind_recording:
+            return
+        widget = event.widget
+        if isinstance(widget, (tk.Entry, tk.Text, tk.Spinbox, ttk.Combobox)):
+            return
+        combo = self._format_tk_key_event(event)
+        if not combo:
+            return
+        norm = combo.lower()
+        for kb in self.config.get_keybinds():
+            if kb.get("engine_id") and str(kb.get("key", "")).strip().lower() == norm:
+                self._trigger_slot_switch(int(kb["slot"]), source="window")
+                return
+
+    @staticmethod
+    def _format_tk_key_event(event) -> Optional[str]:
+        keysym = event.keysym or ""
+        if keysym in ("Shift_L", "Shift_R", "Control_L", "Control_R", "Alt_L", "Alt_R", "Super_L", "Super_R", "Meta_L", "Meta_R"):
+            return None
+        state = int(getattr(event, "state", 0))
+        parts: List[str] = []
+        if state & 0x0004:
+            parts.append("Ctrl")
+        if state & 0x0008 or state & 0x20000:
+            parts.append("Alt")
+        if state & 0x0001:
+            parts.append("Shift")
+
+        key_map = {
+            "minus": "-", "equal": "=", "bracketleft": "[", "bracketright": "]",
+            "semicolon": ";", "apostrophe": "'", "comma": ",", "period": ".",
+            "slash": "/", "grave": "`", "space": "Space", "return": "Enter",
+        }
+        low = keysym.lower()
+        if low in key_map:
+            key_name = key_map[low]
+        elif len(keysym) == 1:
+            key_name = keysym.upper()
+        elif low.startswith("f") and low[1:].isdigit():
+            key_name = keysym.upper()
+        else:
+            key_name = keysym.capitalize()
+        parts.append(key_name)
+        return "+".join(parts)
+
+    def _open_keybinds_dialog(self):
+        t = self.t
+        dlg = tk.Toplevel(self.root)
+        dlg.title("ตั้งค่า Keybinds สลับเอนจิน (Engine Slots)")
+        dlg.geometry("620x500")
+        dlg.minsize(560, 440)
+        dlg.configure(bg=t["bg_app"])
+        dlg.transient(self.root)
+        dlg.grab_set()
+
+        # Header
+        head = tk.Frame(dlg, bg=t["bg_panel"], padx=18, pady=12)
+        head.pack(fill="x")
+        tk.Frame(dlg, bg=t["border_subtle"], height=1).pack(fill="x")
+        tk.Label(
+            head,
+            text="⌨  Engine Slot Keybinds",
+            bg=t["bg_panel"],
+            fg=t["text_main"],
+            font=("Segoe UI", 12, "bold"),
+        ).pack(anchor="w")
+        tk.Label(
+            head,
+            text="เลือกเอนจินใส่สล็อตแล้วตั้งปุ่มลัด เช่น Alt+1, Ctrl+Shift+Q หรือ F6 เพื่อสลับเอนจินได้ทันที",
+            bg=t["bg_panel"],
+            fg=t["text_sub"],
+            font=("Segoe UI", 8),
+        ).pack(anchor="w", pady=(2, 0))
+
+        body = tk.Frame(dlg, bg=t["bg_app"], padx=18, pady=14)
+        body.pack(fill="both", expand=True)
+
+        engines = self.config.data["engines"]
+        eng_labels = ["— ว่าง (ไม่กำหนด) —"] + [f"{e['name']}  ({e['id']})" for e in engines]
+        id_to_label = {e["id"]: f"{e['name']}  ({e['id']})" for e in engines}
+        label_to_id = {f"{e['name']}  ({e['id']})": e["id"] for e in engines}
+
+        slot_rows_state: List[Dict[str, Any]] = []
+        recording_state: Dict[str, Any] = {"active_idx": None, "btn": None}
+
+        conflict_lbl = tk.Label(
+            body,
+            text="",
+            bg=t["bg_app"],
+            fg=t["danger"],
+            font=("Segoe UI", 8, "bold"),
+            anchor="w",
+        )
+
+        def _update_conflicts():
+            seen: Dict[str, int] = {}
+            dups: List[str] = []
+            for row in slot_rows_state:
+                k = row["key_var"].get().strip()
+                if not k:
+                    continue
+                low = k.lower()
+                if low in seen:
+                    dups.append(k)
+                seen[low] = row["slot"]
+            if dups:
+                conflict_lbl.config(text=f"⚠ พบปุ่มลัดซ้ำกัน: {', '.join(sorted(set(dups)))}")
+            else:
+                conflict_lbl.config(text="")
+
+        def _stop_recording():
+            if recording_state["btn"] and recording_state["btn"].winfo_exists():
+                recording_state["btn"].config(
+                    text="กดปุ่ม...",
+                    bg=t["bg_card_hover"],
+                    fg=t["text_main"],
+                )
+            recording_state["active_idx"] = None
+            recording_state["btn"] = None
+            self._keybind_recording = False
+
+        def _start_recording(idx: int, btn: tk.Button):
+            if recording_state["active_idx"] == idx:
+                _stop_recording()
+                return
+            _stop_recording()
+            recording_state["active_idx"] = idx
+            recording_state["btn"] = btn
+            self._keybind_recording = True
+            btn.config(text="กำลังรอปุ่ม...", bg=t["accent"], fg=t["accent_fg"])
+            dlg.focus_set()
+
+        def _on_dlg_key(event):
+            idx = recording_state["active_idx"]
+            if idx is None:
+                return
+            if event.keysym == "Escape":
+                _stop_recording()
+                return "break"
+            combo = self._format_tk_key_event(event)
+            if not combo:
+                return "break"
+            slot_rows_state[idx]["key_var"].set(combo)
+            _stop_recording()
+            _update_conflicts()
+            return "break"
+
+        dlg.bind("<KeyPress>", _on_dlg_key)
+
+        for idx, kb in enumerate(self.config.get_keybinds()):
+            card = tk.Frame(
+                body,
+                bg=t["bg_panel"],
+                highlightbackground=t["border_subtle"],
+                highlightthickness=1,
+                padx=12,
+                pady=8,
+            )
+            card.pack(fill="x", pady=4)
+
+            tk.Label(
+                card,
+                text=f"Slot {kb['slot']}",
+                bg=t["accent_soft"],
+                fg=t["accent_soft_fg"],
+                font=("Segoe UI", 8, "bold"),
+                width=7,
+                pady=3,
+            ).pack(side="left", padx=(0, 10))
+
+            key_var = tk.StringVar(value=kb.get("key", ""))
+            tk.Label(
+                card,
+                textvariable=key_var,
+                bg=t["bg_input"],
+                fg=t["text_main"],
+                highlightbackground=t["border_strong"],
+                highlightthickness=1,
+                font=("Consolas", 9, "bold"),
+                width=14,
+                pady=3,
+            ).pack(side="left", padx=(0, 6))
+
+            rec_btn = tk.Button(
+                card,
+                text="กดปุ่ม...",
+                bg=t["bg_card_hover"],
+                fg=t["text_main"],
+                activebackground=t["accent"],
+                activeforeground=t["accent_fg"],
+                relief="flat",
+                bd=0,
+                padx=9,
+                pady=4,
+                font=("Segoe UI", 8, "bold"),
+                cursor="hand2",
+            )
+            rec_btn.config(command=lambda i=idx, b=rec_btn: _start_recording(i, b))
+            rec_btn.pack(side="left", padx=(0, 4))
+
+            def _clear_slot(kv=key_var):
+                kv.set("")
+                _update_conflicts()
+
+            self._make_btn(
+                card,
+                text="×",
+                command=_clear_slot,
+                bg=t["bg_card"],
+                fg=t["text_sub"],
+                hover_bg=t["danger_soft"],
+                padx=7,
+                pady=3,
+                font=("Segoe UI", 8, "bold"),
+            ).pack(side="left", padx=(0, 10))
+
+            cur_eng_label = id_to_label.get(kb.get("engine_id", ""), eng_labels[0])
+            eng_var = tk.StringVar(value=cur_eng_label)
+            ttk.Combobox(
+                card,
+                textvariable=eng_var,
+                values=eng_labels,
+                state="readonly",
+                style="Studio.TCombobox",
+                font=("Segoe UI", 9),
+            ).pack(side="left", fill="x", expand=True)
+
+            slot_rows_state.append({
+                "slot": int(kb["slot"]),
+                "key_var": key_var,
+                "eng_var": eng_var,
+            })
+
+        global_var = tk.BooleanVar(
+            value=bool(self.config.data.get("settings", {}).get("global_hotkeys", True))
+        )
+        opt_row = tk.Frame(body, bg=t["bg_app"])
+        opt_row.pack(fill="x", pady=(10, 2))
+        tk.Checkbutton(
+            opt_row,
+            text="เปิดใช้ Global Hotkey (กดสลับเอนจินได้แม้กำลังโฟกัสหน้า Chess.com)",
+            variable=global_var,
+            bg=t["bg_app"],
+            fg=t["text_main"],
+            selectcolor=t["bg_input"],
+            activebackground=t["bg_app"],
+            activeforeground=t["text_main"],
+            font=("Segoe UI", 9),
+            cursor="hand2",
+        ).pack(side="left")
+
+        tk.Label(
+            body,
+            text="* หมายเหตุ: Global Hotkey รองรับปุ่มที่มี Ctrl / Alt หรือ F1–F12 เพื่อไม่ให้แย่งปุ่มพิมพ์ปกติ",
+            bg=t["bg_app"],
+            fg=t["text_muted"],
+            font=("Segoe UI", 8),
+        ).pack(anchor="w", pady=(0, 4))
+
+        conflict_lbl.pack(fill="x", pady=(2, 4))
+        _update_conflicts()
+
+        def _save_keybinds():
+            _stop_recording()
+            new_kbs: List[Dict[str, Any]] = []
+            for row in slot_rows_state:
+                new_kbs.append({
+                    "slot": row["slot"],
+                    "key": row["key_var"].get().strip(),
+                    "engine_id": label_to_id.get(row["eng_var"].get(), ""),
+                })
+            self.config.data["settings"]["global_hotkeys"] = bool(global_var.get())
+            self.config.set_keybinds(new_kbs)
+            self._sync_hotkeys()
+            self._render_engine_grid()
+            asyncio.run_coroutine_threadsafe(self._broadcast(self._build_state_payload()), self.loop)
+            if self.hotkey_mgr.failed_combos:
+                self._show_toast(
+                    f"บันทึกแล้ว (บางปุ่มถูกโปรแกรมอื่นใช้อยู่: {', '.join(self.hotkey_mgr.failed_combos)})",
+                    is_warning=True,
+                )
+            else:
+                self._show_toast("บันทึก Keybinds เรียบร้อยแล้ว")
+            dlg.destroy()
+
+        def _on_close_dlg():
+            _stop_recording()
+            dlg.destroy()
+
+        dlg.protocol("WM_DELETE_WINDOW", _on_close_dlg)
+
+        foot = tk.Frame(dlg, bg=t["bg_panel"], padx=18, pady=10)
+        foot.pack(fill="x")
+        tk.Frame(dlg, bg=t["border_subtle"], height=1).pack(fill="x", before=foot)
+
+        self._make_btn(
+            foot,
+            text="ยกเลิก",
+            command=_on_close_dlg,
+            bg=t["bg_card"],
+            fg=t["text_sub"],
+            hover_bg=t["bg_card_hover"],
+            border_color=t["border_subtle"],
+            padx=14,
+            pady=6,
+        ).pack(side="right", padx=(8, 0))
+
+        self._make_btn(
+            foot,
+            text="✓ บันทึกและใช้งาน",
+            command=_save_keybinds,
+            bg=t["accent"],
+            fg=t["accent_fg"],
+            hover_bg=t["accent_hover"],
+            padx=16,
+            pady=6,
+        ).pack(side="right")
 
     async def broadcast_analysis(self, payload: dict):
         await self._broadcast(payload)
@@ -473,6 +944,7 @@ class EngineStudioApp:
         self.root.title("Chess Engine Studio")
         self.root.geometry("1160x740")
         self.root.minsize(940, 620)
+        self.root.bind("<KeyPress>", self._on_window_keypress)
         self._rebuild_gui_contents()
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
 
@@ -515,6 +987,8 @@ class EngineStudioApp:
         menubar.add_cascade(label="File", menu=file_menu)
 
         view_menu = tk.Menu(menubar, **menu_opts)
+        view_menu.add_command(label="⌨ ตั้งค่า Keybinds (Engine Slots)...", command=self._open_keybinds_dialog)
+        view_menu.add_separator()
         view_menu.add_command(label="แสดง / ซ่อน Log", command=self._toggle_log)
         view_menu.add_command(label="สแกนค่า UCI ของเอนจินใหม่", command=self._reprobe_selected_engine)
         menubar.add_cascade(label="View", menu=view_menu)
@@ -601,6 +1075,19 @@ class EngineStudioApp:
         )
         theme_combo.pack(side="left")
         theme_combo.bind("<<ComboboxSelected>>", self._on_theme_combo_change)
+
+        self._make_btn(
+            header_right,
+            text="⌨ Keybinds",
+            command=self._open_keybinds_dialog,
+            bg=t["bg_card"],
+            fg=t["text_main"],
+            hover_bg=t["bg_card_hover"],
+            border_color=t["border_subtle"],
+            padx=10,
+            pady=4,
+            font=("Segoe UI", 8, "bold"),
+        ).pack(side="left", padx=(0, 6))
 
         self._make_btn(
             header_right,
@@ -1050,14 +1537,30 @@ class EngineStudioApp:
             exe_name = os.path.basename(eng["path"])
             if len(exe_name) > 25:
                 exe_name = exe_name[:22] + "…"
+            exe_line = tk.Frame(name_col, bg=card_bg)
+            exe_line.pack(fill="x")
             tk.Label(
-                name_col,
+                exe_line,
                 text=exe_name,
                 bg=card_bg,
                 fg=t["text_muted"],
                 font=("Segoe UI", 8),
                 anchor="w",
-            ).pack(fill="x")
+            ).pack(side="left")
+
+            slot_badges = self._get_engine_slot_badges(eng["id"])
+            if slot_badges:
+                tk.Label(
+                    exe_line,
+                    text=f"⌨ {slot_badges[0]}",
+                    bg=t["bg_input"],
+                    fg=t["accent_secondary"],
+                    highlightbackground=t["border_strong"],
+                    highlightthickness=1,
+                    font=("Consolas", 7, "bold"),
+                    padx=4,
+                    pady=0,
+                ).pack(side="right")
 
             # Subtle divider inside card
             tk.Frame(card, bg=t["border_subtle"], height=1).pack(fill="x", pady=(10, 8))
@@ -1123,10 +1626,10 @@ class EngineStudioApp:
 
     def _select_and_activate_engine(self, engine_id: str):
         self.selected_engine_id = engine_id
-        self.config.set_active_engine(engine_id)
-        self._render_engine_grid()
-        self._render_inspector()
-        asyncio.run_coroutine_threadsafe(self._activate_and_broadcast(engine_id), self.loop)
+        asyncio.run_coroutine_threadsafe(
+            self._switch_engine_with_notify(engine_id, source="studio"),
+            self.loop,
+        )
 
     # ---------------------------------------------------------
     # Right Pane: Modern Settings Inspector
@@ -1725,6 +2228,7 @@ class EngineStudioApp:
     def _remove_engine(self, engine: dict):
         self.config.remove_engine(engine["id"])
         self.selected_engine_id = self.config.data.get("active_engine_id")
+        self._sync_hotkeys()
         self._render_engine_grid()
         self._render_inspector()
         asyncio.run_coroutine_threadsafe(self._broadcast(self._build_state_payload()), self.loop)
@@ -1749,22 +2253,33 @@ class EngineStudioApp:
             messagebox.showinfo("Info", "ฟีเจอร์สร้างทางลัดบนหน้าจอรองรับบน Windows")
             return
         try:
-            script_dir = os.path.dirname(os.path.abspath(__file__))
-            vbs_launcher = os.path.join(script_dir, "Start_Chess_Engine_Studio.vbs")
             desktop = os.path.join(os.path.expanduser("~"), "Desktop")
             onedrive_desktop = os.path.join(os.path.expanduser("~"), "OneDrive", "Desktop")
             if os.path.isdir(onedrive_desktop):
                 desktop = onedrive_desktop
 
             lnk_path = os.path.join(desktop, "Chess Engine Studio.lnk")
-            ps_cmd = (
-                f"$s=(New-Object -COM WScript.Shell).CreateShortcut('{lnk_path}');"
-                f"$s.TargetPath='wscript.exe';"
-                f"$s.Arguments='\"{vbs_launcher}\"';"
-                f"$s.WorkingDirectory='{script_dir}';"
-                f"$s.IconLocation='shell32.dll,22';"
-                f"$s.Save()"
-            )
+            if getattr(sys, "frozen", False):
+                exe_path = os.path.abspath(sys.executable)
+                work_dir = os.path.dirname(exe_path)
+                ps_cmd = (
+                    f"$s=(New-Object -COM WScript.Shell).CreateShortcut('{lnk_path}');"
+                    f"$s.TargetPath='{exe_path}';"
+                    f"$s.WorkingDirectory='{work_dir}';"
+                    f"$s.IconLocation='{exe_path},0';"
+                    f"$s.Save()"
+                )
+            else:
+                script_dir = os.path.dirname(os.path.abspath(__file__))
+                vbs_launcher = os.path.join(script_dir, "Start_Chess_Engine_Studio.vbs")
+                ps_cmd = (
+                    f"$s=(New-Object -COM WScript.Shell).CreateShortcut('{lnk_path}');"
+                    f"$s.TargetPath='wscript.exe';"
+                    f"$s.Arguments='\"{vbs_launcher}\"';"
+                    f"$s.WorkingDirectory='{script_dir}';"
+                    f"$s.IconLocation='shell32.dll,22';"
+                    f"$s.Save()"
+                )
             subprocess.run(
                 ["powershell", "-NoProfile", "-Command", ps_cmd],
                 check=True,
@@ -1866,6 +2381,7 @@ class EngineStudioApp:
             self.root.after(0, _append)
 
     def _on_close(self):
+        self.hotkey_mgr.stop()
         fut = asyncio.run_coroutine_threadsafe(self.engine_mgr.shutdown(), self.loop)
         try:
             fut.result(timeout=2.0)

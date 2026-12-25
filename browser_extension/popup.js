@@ -13,6 +13,8 @@ document.addEventListener("DOMContentLoaded", () => {
   const multipvInput = document.getElementById("multipvInput");
   const analyzeNowBtn = document.getElementById("analyzeNowBtn");
   const movesBox = document.getElementById("movesBox");
+  const slotsCard = document.getElementById("slotsCard");
+  const slotsGrid = document.getElementById("slotsGrid");
   const themeButtons = Array.from(document.querySelectorAll("[data-theme-choice]"));
 
   function applyTheme(themeKey) {
@@ -81,6 +83,56 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   }
 
+  function renderSlots(keybinds, engines, activeId) {
+    if (!slotsCard || !slotsGrid) return;
+    const assigned = (keybinds || []).filter((kb) => kb.engine_id && engines.some((e) => e.id === kb.engine_id));
+    if (assigned.length === 0) {
+      slotsCard.style.display = "none";
+      return;
+    }
+    slotsCard.style.display = "block";
+    slotsGrid.textContent = "";
+    assigned.forEach((kb) => {
+      const eng = engines.find((e) => e.id === kb.engine_id);
+      if (!eng) return;
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = eng.id === activeId ? "slot-btn active" : "slot-btn";
+
+      const nameEl = document.createElement("span");
+      nameEl.className = "slot-name";
+      nameEl.textContent = eng.name;
+      btn.appendChild(nameEl);
+
+      if (kb.key) {
+        const keyEl = document.createElement("span");
+        keyEl.className = "slot-key";
+        keyEl.textContent = kb.key;
+        btn.appendChild(keyEl);
+      }
+
+      btn.addEventListener("click", () => {
+        withActiveTab((tabId) => {
+          chrome.tabs.sendMessage(
+            tabId,
+            {
+              type: "SEND_SERVER",
+              payload: {
+                type: "select_engine",
+                engine_id: eng.id,
+                slot: kb.slot,
+                key: kb.key || "",
+                source: "popup"
+              }
+            },
+            () => setTimeout(refreshStatus, 500)
+          );
+        });
+      });
+      slotsGrid.appendChild(btn);
+    });
+  }
+
   function refreshStatus() {
     withActiveTab((tabId) => {
       chrome.tabs.sendMessage(tabId, { type: "GET_STATUS" }, (res) => {
@@ -131,6 +183,7 @@ document.addEventListener("DOMContentLoaded", () => {
           multipvInput.value = st.settings.multipv || 2;
         }
 
+        renderSlots(st.keybinds || [], engines, st.active_engine_id);
         renderLines(res.lines || [], res.boardStatus);
       });
     });

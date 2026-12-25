@@ -3,11 +3,33 @@ import json
 import os
 import re
 import subprocess
+import sys
 import uuid
 from typing import Callable, Optional, Dict, Any, List
 
 
-CONFIG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "config.json")
+def resolve_config_path() -> str:
+    """Resolve config.json safely for both source execution and PyInstaller .exe builds."""
+    if getattr(sys, "frozen", False):
+        exe_dir = os.path.dirname(os.path.abspath(sys.executable))
+        nested = os.path.join(exe_dir, "local_engine_server", "config.json")
+        if os.path.isfile(nested):
+            return nested
+        local_cfg = os.path.join(exe_dir, "config.json")
+        return local_cfg
+    return os.path.join(os.path.dirname(os.path.abspath(__file__)), "config.json")
+
+
+CONFIG_PATH = resolve_config_path()
+
+DEFAULT_KEYBIND_SLOTS = 6
+
+
+def default_keybinds() -> List[Dict[str, Any]]:
+    return [
+        {"slot": i, "key": f"Alt+{i}", "engine_id": ""}
+        for i in range(1, DEFAULT_KEYBIND_SLOTS + 1)
+    ]
 
 
 def prettify_engine_name(filename: str) -> str:
@@ -220,7 +242,9 @@ class ConfigStore:
                 "hash": 128,
                 "port": 8765,
                 "theme": "obsidian",
+                "global_hotkeys": True,
             },
+            "keybinds": default_keybinds(),
         }
         if not os.path.exists(self.path):
             self._save(default)
@@ -234,9 +258,34 @@ class ConfigStore:
             default["engines"] = engines
             default["active_engine_id"] = loaded.get("active_engine_id")
             default["settings"].update(loaded.get("settings", {}))
+            default["keybinds"] = self._normalize_keybinds(loaded.get("keybinds"))
             return default
         except Exception:
             return default
+
+    def _normalize_keybinds(self, raw: Any) -> List[Dict[str, Any]]:
+        if not isinstance(raw, list) or not raw:
+            return default_keybinds()
+        normalized: List[Dict[str, Any]] = []
+        for idx, item in enumerate(raw[:DEFAULT_KEYBIND_SLOTS], start=1):
+            if not isinstance(item, dict):
+                continue
+            normalized.append({
+                "slot": int(item.get("slot", idx)),
+                "key": str(item.get("key", "")).strip(),
+                "engine_id": str(item.get("engine_id", "")).strip(),
+            })
+        while len(normalized) < DEFAULT_KEYBIND_SLOTS:
+            n = len(normalized) + 1
+            normalized.append({"slot": n, "key": f"Alt+{n}", "engine_id": ""})
+        return normalized
+
+    def get_keybinds(self) -> List[Dict[str, Any]]:
+        return self.data.setdefault("keybinds", default_keybinds())
+
+    def set_keybinds(self, keybinds: List[Dict[str, Any]]):
+        self.data["keybinds"] = self._normalize_keybinds(keybinds)
+        self.save()
 
     def _normalize_engine_record(self, eng: Dict[str, Any]):
         eng.setdefault("version", extract_version_from_id("", eng.get("path", "")))
@@ -340,6 +389,9 @@ class ConfigStore:
 
     def remove_engine(self, engine_id: str):
         self.data["engines"] = [e for e in self.data["engines"] if e["id"] != engine_id]
+        for slot in self.data.get("keybinds", []):
+            if slot.get("engine_id") == engine_id:
+                slot["engine_id"] = ""
         if self.data["active_engine_id"] == engine_id:
             self.data["active_engine_id"] = (
                 self.data["engines"][0]["id"] if self.data["engines"] else None

@@ -20,6 +20,12 @@ stockfish/
 *.pb.gz
 *.nnue
 
+# PyInstaller build outputs
+build/
+dist/
+*.spec
+*.ico
+
 # OS / Editor files
 .DS_Store
 Thumbs.db
