@@ -1,6 +1,6 @@
 <a id="top"></a>
 
-# Chess Engine Studio & Chess.com Overlay (v1.7.0)
+# Chess Engine Studio & Chess.com Overlay
 
 **[English](#en)** | **[ภาษาไทย](#th)**
 
@@ -10,44 +10,98 @@
 
 ## English
 
-A local UCI chess engine manager (**Chess Engine Studio**) paired with a browser extension to analyze positions, display a real-time evaluation bar, and draw best-move arrows directly on **Chess.com**.
+A local UCI chess engine manager (**Chess Engine Studio**) paired with a lightweight **Chess.com** browser extension. Manage multiple chess engines with custom personalities and ELO limits, switch engines instantly with **global keybinds**, and view real-time evaluation bars, best-move arrows, and toast notifications directly on the board.
+
+### Key Features
+
+- **Multi-Engine UCI Manager (`local_engine_server/`)**
+  - Add individual engine binaries (`.exe`) or scan an entire folder at once (Stockfish, Maia, Lc0, Rodent IV, Rodent NNUE, Fairy-Stockfish, RubiChess, Komodo, etc.).
+  - Automatically probes and renders every UCI option supported by each engine (`Hash`, `Threads`, `MultiPV`, `UCI_LimitStrength`, `UCI_Elo`, `PersonalityFile`, `WeightsFile`, `NNUE`, `UseBook`, `Taunting`, action buttons like `Clear Hash`, and more).
+  - Supports **Depth**, **Time (seconds)**, and **Nodes** search modes per engine.
+  - Responsive split-pane layout with search filtering, engine cards (`ELO`, `LIMIT`, `VER`, slot keybind badge), and a collapsible log drawer.
+- **4 Synchronized Themes**
+  - Switch live between **Obsidian Emerald** (default), **Midnight Sapphire**, **Classic Walnut**, and **Pearl Light** — automatically synced between the desktop app and the browser extension (popup, evaluation bar, arrows, HUD pill, and toast notifications).
+- **Engine Slot Keybinds & Toast Notifications**
+  - Assign up to **6 customizable engine slots** (`Alt+1`–`Alt+6` by default) via the **`⌨ Keybinds`** button or `View → Keybinds`.
+  - Record custom key combinations (press `Esc` to cancel) with duplicate keybind warnings.
+  - Built-in Windows **Global Hotkeys** (`RegisterHotKey` via `ctypes`, zero extra dependencies) let you switch engines even while focused on **Chess.com** (requires `Ctrl`/`Alt`/`Win` or `F1`–`F12` so normal typing is never interrupted).
+  - Shows non-blocking **Toast Notifications** on both the desktop app and Chess.com when switching engines.
+  - Also includes clickable **Quick Slots** inside the extension popup.
+- **Real-Time Chess.com Overlay (`browser_extension/`)**
+  - Zero-blur SVG best-move arrows (1–3 lines via `MultiPV`) and target reticles.
+  - Side **Evaluation Bar** (auto-flips with board orientation) and frosted-glass bottom **HUD Pill**.
+  - Accessible popup controls with toggle switches, turn override (`Auto` / `White` / `Black`), depth & lines settings, theme swatches, and live top lines.
+- **Easy Launch (Standalone `.exe` or Script)**
+  - Run `ChessEngineStudio.exe` directly with one click (no terminal required), or build it anytime with `build_exe.bat`.
+  - Also supports launching via `Start_Chess_Engine_Studio.vbs` (windowless) or `Start_Chess_Engine_Studio.bat`.
+  - When running as `ChessEngineStudio.exe` from the project root, it automatically reuses `local_engine_server/config.json` (or creates a portable `config.json` next to the `.exe`).
 
 ### Prerequisites
 
-* **Python 3** installed on your system (make sure `Add Python to PATH` is checked during installation).
-* **UCI Chess Engine binaries (`.exe`)** such as Stockfish, Maia (Lc0), RubiChess, or Rodent NNUE.
-* **Web Browser:** Google Chrome or Microsoft Edge.
+- **Windows** (recommended for `.exe` engines and Global Hotkeys).
+- **UCI Chess Engine binaries (`.exe`)** — binaries and weights are excluded from Git via `.gitignore`.
+- **Google Chrome** or **Microsoft Edge** (for the browser extension).
+- **Python 3** (only needed if running from source or rebuilding `ChessEngineStudio.exe`, with `Add Python to PATH` enabled).
 
-### Step 1: Download & Setup
+### Installation & Usage
 
-1. Download the latest `.zip` archive from the **Releases** page on the right and extract it to your computer.
-2. Open the `local_engine_server` folder, right-click inside an empty space, and select **Open in Terminal** (or navigate to this folder in Command Prompt).
-3. Run the following command to install the required dependency (first time only): `pip install -r requirements.txt`
+#### 1. Start Chess Engine Studio
 
-### Step 2: Install the Browser Extension
+- **Option A — Standalone `.exe` (Easiest):**
+  - Double-click **`ChessEngineStudio.exe`** (if built in the project root).
+- **Option B — Build `.exe` yourself:**
+  - Double-click **`build_exe.bat`** (auto-installs PyInstaller if missing and creates `ChessEngineStudio.exe` in the project root).
+- **Option C — Run from source:**
+  1. Install the required dependency (first time only):
+     ```bash
+     pip install -r local_engine_server/requirements.txt
+     ```
+  2. Double-click **`Start_Chess_Engine_Studio.vbs`** (no console window), or run:
+     ```bash
+     python local_engine_server/server.py
+     ```
+- Click **`🖥 ไอคอนหน้าจอ`** in the top-right corner of the app to create a Desktop shortcut (points directly to `.exe` when running frozen, or the `.vbs` launcher when running from source).
 
-1. Open Google Chrome and go to `chrome://extensions` (or `edge://extensions` for Microsoft Edge).
+#### 2. Install the Browser Extension
+
+1. Open `chrome://extensions` (Chrome) or `edge://extensions` (Edge).
 2. Enable **Developer mode** in the top-right corner.
-3. Click **Load unpacked** and select the `browser_extension` folder inside the project directory.
+3. Click **Load unpacked** and select the **`browser_extension`** folder.
+4. Open a game or analysis board on **Chess.com** — the status pill in the app and extension popup will turn green when connected to `ws://127.0.0.1:8765`.
 
-### One-Click Launch (No Terminal Required)
+#### 3. Configure Engines, Themes & Keybinds
 
-1. Double-click `Start_Chess_Engine_Studio.vbs` to launch the application window directly without a console window.
-2. Click the `🖥 สร้างไอคอนหน้าจอ` (Create Desktop Shortcut) button in the top-right corner of the app to place a shortcut on your Desktop for future one-click access.
+1. Click **`+ เพิ่มเอนจิน`** (or **`📁 สแกนโฟลเดอร์`**) to add your `.exe` engines.
+2. Adjust **General settings** (`Display Name`, `Version`, `ELO`), **Search settings** (`Depth`, `Time`, `Nodes`), and **Advanced UCI options** on the right panel, then click **`บันทึกและใช้งานการตั้งค่านี้ (Save & Apply)`**.
+3. Pick a theme from the **`ธีม`** dropdown in the top bar (or from the extension popup swatches).
+4. Click **`⌨ Keybinds`** to assign engines to **Slots 1–6** and press **`กดปุ่ม...`** to record your preferred shortcut.
 
-### Engine & Personality Configuration
+### Project Structure
 
-* Click the `+` button in the top-left panel to add UCI engine executables (`.exe`) such as Stockfish, Maia (Lc0), RubiChess, or Rodent NNUE.
-* The right-hand inspector automatically loads all UCI options supported by the selected engine:
-  * **General settings:** Edit the display name, version, and ELO rating.
-  * **Search settings:** Choose between Depth, Time (seconds), or Nodes (e.g., `Nodes = 3` for Rodent / Maia).
-  * **Advanced settings:** Configure `Hash`, `Threads`, `MultiPV`, `UCI_LimitStrength`, `UCI_Elo`, `PersonalityFile`, `WeightsFile`, `NNUE`, `Taunting`, `UseBook`, and other engine-specific options.
-
-### Using on Chess.com
-
-1. Keep **Chess Engine Studio** running and make sure your preferred engine is active.
-2. Open a game or analysis board on **Chess.com**.
-3. The connection badge in the app will turn green, and the evaluation bar with best-move arrows will appear on the board automatically. Click the extension icon in your browser toolbar anytime to switch engines or adjust search depth.
+```text
+chess-engine-assistant/
+├── browser_extension/              # Chrome/Edge MV3 extension for Chess.com
+│   ├── manifest.json               # Extension manifest (v1.6.0)
+│   ├── content.js                  # WebSocket client, overlay arrows, keybinds & toast
+│   ├── page_bridge.js              # MAIN-world board/FEN reader
+│   ├── popup.html                  # Extension popup UI (4 themes, switches, quick slots)
+│   ├── popup.js                    # Popup logic & live engine line rendering
+│   ├── styles.css                  # Eval bar, HUD pill & toast notification styles
+│   └── icons/                      # Extension & app icons (16/48/128px)
+├── local_engine_server/            # Desktop app & local WebSocket UCI server
+│   ├── server.py                   # Tkinter Studio GUI, themes, keybinds dialog & WS server
+│   ├── engine_manager.py           # Async UCI controller, ConfigStore & frozen path resolver
+│   ├── hotkey_manager.py           # Windows GlobalHotkeyManager (RegisterHotKey via ctypes)
+│   ├── build_exe.py                # PyInstaller single-file .exe builder (PNG-to-ICO included)
+│   ├── requirements.txt            # websockets>=12.0
+│   ├── config.json                 # Local engine & keybind settings (machine-specific)
+│   ├── Start_Chess_Engine_Studio.bat
+│   └── Start_Chess_Engine_Studio.vbs
+├── build_exe.bat                   # One-click script to build ChessEngineStudio.exe
+├── Start_Chess_Engine_Studio.bat   # Launcher (with terminal)
+├── Start_Chess_Engine_Studio.vbs   # Windowless launcher
+└── LICENSE                         # MIT License
+```
 
 [Back to Top](#top)
 
@@ -57,43 +111,98 @@ A local UCI chess engine manager (**Chess Engine Studio**) paired with a browser
 
 ## ภาษาไทย
 
-โปรแกรมจัดการเอนจินหมากรุกส่วนตัวบนเครื่อง (Local UCI Engine Manager) ที่เชื่อมต่อกับส่วนขยายเบราว์เซอร์เพื่อวิเคราะห์กระดาน แสดงแถบวัดความได้เปรียบ (Eval Bar) และวาดลูกศรแนะนำตาเดินแบบเรียลไทม์บน **Chess.com**
+โปรแกรมจัดการเอนจินหมากรุกส่วนตัวบนเครื่อง (**Chess Engine Studio**) ที่ทำงานคู่กับส่วนขยายเบราว์เซอร์สำหรับ **Chess.com** รองรับการปรับแต่ง Personality/ELO, **สลับเอนจินด้วย Keybinds (Global Hotkey)**, แสดงแถบวัดความได้เปรียบ (Eval Bar), ลูกศรแนะนำตาเดิน และ **แจ้งเตือน Toast** แบบเรียลไทม์
 
-### สิ่งที่ต้องเตรียมก่อนติดตั้ง
+### ฟีเจอร์หลัก
 
-* **Python 3** ติดตั้งไว้ในเครื่อง (ระหว่างติดตั้งให้ติ๊กเลือกช่อง `Add Python to PATH` ด้วย)
-* **ไฟล์เอนจินหมากรุก (`.exe`)** เช่น Stockfish, Maia (Lc0), RubiChess หรือ Rodent NNUE
-* **เบราว์เซอร์** Google Chrome หรือ Microsoft Edge
+- **ตัวจัดการเอนจิน UCI หลายตัว (`local_engine_server/`)**
+  - เพิ่มไฟล์เอนจินทีละไฟล์ (`.exe`) หรือสแกนทั้งโฟลเดอร์ได้ทันที (เช่น Stockfish, Maia, Lc0, Rodent IV, Rodent NNUE, Fairy-Stockfish, RubiChess, Komodo ฯลฯ)
+  - ดึงตัวเลือก UCI ทั้งหมดของเอนจินนั้นมาแสดงอัตโนมัติ (`Hash`, `Threads`, `MultiPV`, `UCI_LimitStrength`, `UCI_Elo`, `PersonalityFile`, `WeightsFile`, `NNUE`, `UseBook`, `Taunting`, ปุ่ม `Clear Hash` ฯลฯ)
+  - ตั้งค่ารูปแบบการคิดแยกแต่ละเอนจินได้ทั้ง **Depth**, **Time (วินาที)** และ **Nodes**
+  - หน้าต่างแบบ `grid` responsive พร้อมช่องค้นหา การ์ดเอนจิน (`ELO`, `LIMIT`, `VER`, badge คีย์ลัด) และหน้าต่างดู/ล้าง Log
+- **ระบบธีม 4 สไตล์ (ซิงก์อัตโนมัติระหว่างโปรแกรมหลักและส่วนขยาย)**
+  - **Obsidian Emerald** (ค่าเริ่มต้น), **Midnight Sapphire**, **Classic Walnut**, และ **Pearl Light**
+  - เปลี่ยนได้สดทันทีโดยไม่ต้องรีสตาร์ท ซิงก์ทั้งหน้าต่างโปรแกรม, Popup, แถบ Eval Bar, ลูกศรบนกระดาน, HUD Pill และ Toast
+- **ระบบ Keybinds สลับเอนจินแบบใส่สล็อต & แจ้งเตือน Toast**
+  - กำหนดเอนจินใส่ **Slots 1–6** (ค่าเริ่มต้น `Alt+1`–`Alt+6`) ได้จากปุ่ม **`⌨ Keybinds`** หรือเมนู `View → ตั้งค่า Keybinds`
+  - มีปุ่ม **`กดปุ่ม...`** สำหรับกดจับคีย์ลัดจริง (กด `Esc` ยกเลิกได้) พร้อมแจ้งเตือนเมื่อตั้งคีย์ซ้ำ
+  - รองรับ **Global Hotkey** บน Windows (`RegisterHotKey` ผ่าน `ctypes` ไม่ต้องลงแพ็กเกจเพิ่ม) กดสลับเอนจินได้แม้กำลังโฟกัสหน้า **Chess.com** *(รองรับปุ่มที่มี `Ctrl`/`Alt`/`Win` หรือ `F1`–`F12` เพื่อไม่ให้แย่งปุ่มพิมพ์ปกติ)*
+  - แสดง **Toast Notification** ทั้งในโปรแกรมหลักและบนหน้า Chess.com ทุกครั้งที่สลับเอนจิน
+  - ใน Popup ของส่วนขยายมีแถบ **Quick Slots (Keybinds)** ให้กดสลับได้ด้วยคลิกเดียว
+- **Overlay บน Chess.com แบบเรียลไทม์ (`browser_extension/`)**
+  - ลูกศร SVG แนะนำตาเดิน 1–3 เส้น (`MultiPV`) พร้อมกรอบเล็งช่องแบบ zero-blur ลื่นไหลไม่หน่วง
+  - แถบ **Eval Bar** ด้านข้าง (หมุนตามฝั่งกระดานอัตโนมัติ) และ **HUD Pill** แบบ frosted glass มุมขวาล่าง
+  - Popup ควบคุมครบครัน: สวิตช์เปิด/ปิดแต่ละส่วน, บังคับฝั่งเดิน (`Auto` / `White` / `Black`), Depth, จำนวนเส้น, ปุ่มเลือกธีม และรายการ Top Engine Lines
+- **เปิดใช้งานง่ายด้วยไฟล์ `.exe` เดียว**
+  - เปิดผ่าน **`ChessEngineStudio.exe`** ได้ทันทีโดยไม่ต้องเปิด Terminal (สร้างใหม่ได้ทุกเมื่อด้วย `build_exe.bat`)
+  - หรือเปิดจากสคริปต์ **`Start_Chess_Engine_Studio.vbs`** (ไม่มีหน้าต่างดำ) / **`Start_Chess_Engine_Studio.bat`**
+  - เมื่อรัน `ChessEngineStudio.exe` จากโฟลเดอร์โปรเจกต์ จะอ่าน `local_engine_server/config.json` เดิมอัตโนมัติ (หากย้ายไปรันที่อื่นจะสร้าง `config.json` ข้างไฟล์ `.exe`)
 
-### ขั้นตอนที่ 1: ดาวน์โหลดและเตรียมโปรแกรม
+### สิ่งที่ต้องเตรียมก่อนใช้งาน
 
-1. ดาวน์โหลดไฟล์ `.zip` เวอร์ชันล่าสุดจากหน้า **Releases** ทางด้านขวามือ แล้วแตกไฟล์ไว้ในเครื่อง
-2. เปิดโฟลเดอร์ `local_engine_server` คลิกขวาในพื้นที่ว่างแล้วเลือก **Open in Terminal** (หรือเปิด Command Prompt แล้วเข้าไปที่โฟลเดอร์นี้)
-3. พิมพ์คำสั่งนี้เพื่อติดตั้งไลบรารีที่จำเป็น (ทำเพียงครั้งแรกครั้งเดียว): `pip install -r requirements.txt`
+- **Windows** (แนะนำสำหรับไฟล์เอนจิน `.exe` และ Global Hotkeys)
+- **ไฟล์เอนจินหมากรุก (`.exe`)** — โฟลเดอร์เอนจินและ weights ถูกตั้ง ignore ใน `.gitignore`
+- **Google Chrome** หรือ **Microsoft Edge** สำหรับติดตั้งส่วนขยาย
+- **Python 3** (ใช้เฉพาะกรณีรันจากซอร์สโค้ดหรือต้องการ build `.exe` ใหม่ โดยติ๊ก `Add Python to PATH`)
 
-### ขั้นตอนที่ 2: ติดตั้งส่วนขยายเบราว์เซอร์ (Browser Extension)
+### วิธีติดตั้งและใช้งาน
 
-1. เปิด Google Chrome แล้วพิมพ์ `chrome://extensions` ในช่อง URL (หรือ `edge://extensions` สำหรับ Edge)
-2. เปิดสวิตช์ **Developer mode** ที่มุมขวาบน
-3. กดปุ่ม **Load unpacked** แล้วเลือกโฟลเดอร์ `browser_extension` ที่อยู่ในโปรเจกต์
+#### 1. เปิดโปรแกรม Chess Engine Studio
 
-### วิธีเปิดใช้งานแบบคลิกเดียว (ไม่ต้องเปิด Terminal)
+- **วิธีที่ 1 — เปิดไฟล์ `.exe` (ง่ายที่สุด):**
+  - ดับเบิลคลิก **`ChessEngineStudio.exe`** ในโฟลเดอร์โปรเจกต์
+- **วิธีที่ 2 — สร้างไฟล์ `.exe` เอง:**
+  - ดับเบิลคลิก **`build_exe.bat`** (จะติดตั้ง PyInstaller ให้อัตโนมัติหากยังไม่มี และสร้าง `ChessEngineStudio.exe` ไว้ที่โฟลเดอร์หลัก)
+- **วิธีที่ 3 — รันจากซอร์สโค้ด:**
+  1. ติดตั้งไลบรารีที่จำเป็น (ครั้งแรกครั้งเดียว):
+     ```bash
+     pip install -r local_engine_server/requirements.txt
+     ```
+  2. ดับเบิลคลิก **`Start_Chess_Engine_Studio.vbs`** (ไม่มีหน้าต่างดำ) หรือรัน:
+     ```bash
+     python local_engine_server/server.py
+     ```
+- กดปุ่ม **`🖥 ไอคอนหน้าจอ`** มุมขวาบนเพื่อสร้างทางลัดบน Desktop (ชี้ตรงไปที่ `.exe` เมื่อรันจาก `.exe` หรือชี้ไปที่ `.vbs` เมื่อรันจากซอร์สโค้ด)
 
-1. ดับเบิลคลิกไฟล์ `Start_Chess_Engine_Studio.vbs` (หน้าต่างโปรแกรมจะเปิดขึ้นทันทีโดยไม่มีหน้าต่างดำ)
-2. กดปุ่ม `🖥 สร้างไอคอนหน้าจอ` มุมขวาบนของโปรแกรม เพื่อวางทางลัดไว้บน Desktop สำหรับเปิดใช้งานครั้งต่อไปในคลิกเดียว
+#### 2. ติดตั้งส่วนขยายเบราว์เซอร์ (Browser Extension)
 
-### การตั้งค่าเอนจินและ Personality
+1. เปิด `chrome://extensions` (Chrome) หรือ `edge://extensions` (Edge)
+2. เปิด **Developer mode** (โหมดนักพัฒนา) มุมขวาบน
+3. กด **Load unpacked** แล้วเลือกโฟลเดอร์ **`browser_extension`**
+4. เข้าหน้ากระดานหรือหน้าวิเคราะห์บน **Chess.com** — สถานะจะเปลี่ยนเป็นสีเขียวเมื่อเชื่อมต่อกับ `ws://127.0.0.1:8765`
 
-* กดปุ่ม `+` ด้านบนซ้ายเพื่อเลือกไฟล์เอนจิน (`.exe`) เช่น Stockfish, Maia (Lc0), RubiChess, Rodent NNUE
-* ด้านขวามือจะดึงตัวเลือกทั้งหมดของเอนจินนั้นมาแสดงอัตโนมัติ:
-  * **General settings:** แก้ชื่อ, เวอร์ชัน, และค่า ELO
-  * **Search settings:** เลือกรูปแบบการคิดได้ทั้ง Depth, Time (วินาที), หรือ Nodes (เช่นตั้ง `Nodes = 3` สำหรับ Rodent / Maia)
-  * **Advanced settings:** ปรับค่า `Hash`, `Threads`, `MultiPV`, `UCI_LimitStrength`, `UCI_Elo`, `PersonalityFile`, `WeightsFile`, `NNUE`, `Taunting`, `UseBook` ฯลฯ ได้ครบทุกตัวเลือก
+#### 3. ตั้งค่าเอนจิน ธีม และ Keybinds
 
-### การใช้งานบน Chess.com
+1. กด **`+ เพิ่มเอนจิน`** (หรือ **`📁 สแกนโฟลเดอร์`**) เพื่อเพิ่มไฟล์ `.exe`
+2. ปรับ **General settings** (`Display Name`, `Version`, `ELO`), **Search settings** (`Depth`, `Time`, `Nodes`) และ **Advanced UCI options** ทางด้านขวา แล้วกด **`บันทึกและใช้งานการตั้งค่านี้ (Save & Apply)`**
+3. เลือกธีมที่ต้องการจากช่อง **`ธีม`** ด้านบนขวา (หรือเลือกจาก Popup ของส่วนขยาย)
+4. กด **`⌨ Keybinds`** เพื่อจับคู่เอนจินเข้ากับ **Slots 1–6** และกด **`กดปุ่ม...`** เพื่อตั้งปุ่มลัด
 
-1. เปิดโปรแกรม Chess Engine Studio ทิ้งไว้และเลือกเอนจินที่ต้องการใช้งาน
-2. เข้าหน้ากระดานเล่นหรือวิเคราะห์เกมบน **Chess.com**
-3. สถานะในโปรแกรมจะเปลี่ยนเป็นเชื่อมต่อแล้ว และบนกระดานจะแสดงแถบคะแนนความได้เปรียบพร้อมลูกศรแนะนำตาเดินอัตโนมัติ (สามารถกดที่ไอคอน Extension บนแถบเบราว์เซอร์เพื่อเปลี่ยนเอนจินหรือปรับความลึกได้ทันที)
+### โครงสร้างโปรเจกต์
+
+```text
+chess-engine-assistant/
+├── browser_extension/              # ส่วนขยาย Chrome/Edge (MV3) สำหรับ Chess.com
+│   ├── manifest.json               # ไฟล์ตั้งค่าส่วนขยาย (v1.6.0)
+│   ├── content.js                  # ตัวเชื่อม WebSocket, วาดลูกศร, Keybinds & Toast
+│   ├── page_bridge.js              # ตัวอ่านกระดาน/FEN จากฝั่งหน้าเว็บ (MAIN world)
+│   ├── popup.html                  # หน้าตา Popup (4 ธีม, สวิตช์, Quick Slots)
+│   ├── popup.js                    # ลอจิกของ Popup และแสดง Top Engine Lines
+│   ├── styles.css                  # สไตล์ Eval Bar, HUD Pill และ Toast Notification
+│   └── icons/                      # ไอคอนส่วนขยายและโปรแกรม (16/48/128px)
+├── local_engine_server/            # โปรแกรมหลักและ WebSocket UCI Server
+│   ├── server.py                   # GUI (Tkinter), ธีม, หน้าต่าง Keybinds & WS server
+│   ├── engine_manager.py           # ตัวคุม UCI แบบ async, ConfigStore & path สำหรับ .exe
+│   ├── hotkey_manager.py           # Windows GlobalHotkeyManager (RegisterHotKey ผ่าน ctypes)
+│   ├── build_exe.py                # สคริปต์ PyInstaller สร้างไฟล์ .exe เดียวพร้อมไอคอน
+│   ├── requirements.txt            # websockets>=12.0
+│   ├── config.json                 # การตั้งค่าเอนจินและ Keybinds เฉพาะเครื่อง
+│   ├── Start_Chess_Engine_Studio.bat
+│   └── Start_Chess_Engine_Studio.vbs
+├── build_exe.bat                   # สคริปต์คลิกเดียวสำหรับ build ChessEngineStudio.exe
+├── Start_Chess_Engine_Studio.bat   # ตัวเปิดโปรแกรม (มีหน้าต่าง Terminal)
+├── Start_Chess_Engine_Studio.vbs   # ตัวเปิดโปรแกรม (ไม่มีหน้าต่างดำ)
+└── LICENSE                         # MIT License
+```
 
 [กลับขึ้นด้านบน](#top)
