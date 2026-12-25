@@ -219,6 +219,7 @@ class ConfigStore:
                 "threads": 2,
                 "hash": 128,
                 "port": 8765,
+                "theme": "obsidian",
             },
         }
         if not os.path.exists(self.path):

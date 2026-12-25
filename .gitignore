@@ -1,0 +1,29 @@
+# Python bytecode & cache
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Local chess engine binaries & weights (large, machine-specific)
+Fairy-stockfish/
+LC0/
+Maia/
+RodentIV/
+RodentNNUE/
+stockfish/
+*.exe
+*.pb
+*.pb.gz
+*.nnue
+
+# OS / Editor files
+.DS_Store
+Thumbs.db
+desktop.ini
+*.lnk
+.vscode/
+.idea/

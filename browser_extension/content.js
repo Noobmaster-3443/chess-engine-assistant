@@ -1,36 +1,70 @@
 (() => {
   const WS_URL = "ws://127.0.0.1:8765";
 
-  // Lightweight Hologram Color Themes (Zero-Blur Vector Rendering)
-  const HOLO_THEMES = [
-    {
-      primary: "#00e5c3",
-      secondary: "#38bdf8",
-      core: "#ffffff",
-      beamWidth: 13,
-      coreWidth: 2.6,
-      headScale: 1.0,
-      opacity: 0.92
+  // Lightweight Theme-Synced Vector Palettes (Zero-Blur Rendering)
+  const THEME_PALETTES = {
+    obsidian: {
+      accent: "#10b981",
+      secondary: "#22d3ee",
+      pillBg: "rgba(13, 15, 20, 0.92)",
+      pillText: "#f1f5f9",
+      arrows: [
+        { primary: "#10b981", secondary: "#22d3ee", core: "#ecfdf5", beamWidth: 13, coreWidth: 2.5, headScale: 1.0, opacity: 0.93 },
+        { primary: "#22d3ee", secondary: "#3b82f6", core: "#e0f2fe", beamWidth: 9.5, coreWidth: 1.8, headScale: 0.82, opacity: 0.72 },
+        { primary: "#a78bfa", secondary: "#6366f1", core: "#f5f3ff", beamWidth: 7.5, coreWidth: 1.4, headScale: 0.72, opacity: 0.58 }
+      ]
     },
-    {
-      primary: "#38bdf8",
+    midnight: {
+      accent: "#38bdf8",
       secondary: "#818cf8",
-      core: "#e0f2fe",
-      beamWidth: 9.5,
-      coreWidth: 1.8,
-      headScale: 0.82,
-      opacity: 0.72
+      pillBg: "rgba(9, 13, 22, 0.92)",
+      pillText: "#f8fafc",
+      arrows: [
+        { primary: "#00e5c3", secondary: "#38bdf8", core: "#ffffff", beamWidth: 13, coreWidth: 2.6, headScale: 1.0, opacity: 0.92 },
+        { primary: "#38bdf8", secondary: "#818cf8", core: "#e0f2fe", beamWidth: 9.5, coreWidth: 1.8, headScale: 0.82, opacity: 0.72 },
+        { primary: "#a855f7", secondary: "#ec4899", core: "#fae8ff", beamWidth: 7.5, coreWidth: 1.4, headScale: 0.72, opacity: 0.58 }
+      ]
     },
-    {
-      primary: "#a855f7",
-      secondary: "#ec4899",
-      core: "#fae8ff",
-      beamWidth: 7.5,
-      coreWidth: 1.4,
-      headScale: 0.72,
-      opacity: 0.58
+    lichess: {
+      accent: "#f59e0b",
+      secondary: "#84cc16",
+      pillBg: "rgba(22, 21, 18, 0.93)",
+      pillText: "#f5f0e6",
+      arrows: [
+        { primary: "#f59e0b", secondary: "#fbbf24", core: "#fffbeb", beamWidth: 13, coreWidth: 2.4, headScale: 1.0, opacity: 0.93 },
+        { primary: "#84cc16", secondary: "#22c55e", core: "#f7fee7", beamWidth: 9.5, coreWidth: 1.8, headScale: 0.82, opacity: 0.72 },
+        { primary: "#fb923c", secondary: "#ef4444", core: "#fff7ed", beamWidth: 7.5, coreWidth: 1.4, headScale: 0.72, opacity: 0.58 }
+      ]
+    },
+    pearl: {
+      accent: "#059669",
+      secondary: "#0284c7",
+      pillBg: "rgba(255, 255, 255, 0.94)",
+      pillText: "#0f172a",
+      arrows: [
+        { primary: "#059669", secondary: "#0284c7", core: "#ecfdf5", beamWidth: 13, coreWidth: 2.4, headScale: 1.0, opacity: 0.90 },
+        { primary: "#0284c7", secondary: "#2563eb", core: "#e0f2fe", beamWidth: 9.5, coreWidth: 1.8, headScale: 0.82, opacity: 0.72 },
+        { primary: "#7c3aed", secondary: "#6366f1", core: "#f5f3ff", beamWidth: 7.5, coreWidth: 1.4, headScale: 0.72, opacity: 0.58 }
+      ]
     }
-  ];
+  };
+
+  function getActiveThemeKey() {
+    const key = userPrefs.theme || serverState?.settings?.theme || "obsidian";
+    return THEME_PALETTES[key] ? key : "obsidian";
+  }
+
+  function getActivePalette() {
+    return THEME_PALETTES[getActiveThemeKey()];
+  }
+
+  function syncElementThemes() {
+    const key = getActiveThemeKey();
+    const bar = document.getElementById("chess-engine-eval-bar");
+    if (bar) bar.setAttribute("data-theme", key);
+    const badge = document.getElementById("chess-engine-eval-badge");
+    if (badge) badge.setAttribute("data-theme", key);
+  }
 
   let ws = null;
   let reconnectTimer = null;
@@ -49,14 +83,17 @@
     enabled: true,
     showEvalBar: true,
     showBadge: true,
-    turnMode: "auto"
+    turnMode: "auto",
+    theme: ""
   };
 
-  chrome.storage.local.get(["enabled", "showEvalBar", "showBadge", "turnMode"], (res) => {
+  chrome.storage.local.get(["enabled", "showEvalBar", "showBadge", "turnMode", "theme"], (res) => {
     if (typeof res.enabled === "boolean") userPrefs.enabled = res.enabled;
     if (typeof res.showEvalBar === "boolean") userPrefs.showEvalBar = res.showEvalBar;
     if (typeof res.showBadge === "boolean") userPrefs.showBadge = res.showBadge;
     if (res.turnMode) userPrefs.turnMode = res.turnMode;
+    if (res.theme && THEME_PALETTES[res.theme]) userPrefs.theme = res.theme;
+    syncElementThemes();
     updateVisibilityStates();
   });
 
@@ -86,6 +123,16 @@
         const msg = JSON.parse(event.data);
         if (msg.type === "state") {
           serverState = msg;
+          if (msg.settings?.theme && THEME_PALETTES[msg.settings.theme]) {
+            userPrefs.theme = msg.settings.theme;
+            chrome.storage.local.set({ theme: msg.settings.theme });
+          }
+          syncElementThemes();
+          if (currentLines.length > 0) {
+            renderOverlay(currentLines);
+            renderEvalBar(currentLines);
+            renderBadge(currentLines, msg.engines?.find((e) => e.id === msg.active_engine_id));
+          }
           lastSentFen = "";
           requestBridgeScan(true);
         } else if (msg.type === "force_rescan") {
@@ -307,7 +354,7 @@
         bar.style.display = "none";
       } else {
         bar.style.display = "flex";
-        const barW = 22;
+        const barW = 24;
         const gap = 6;
         // Place cleanly to the left of the board; if tight on left edge, place to the right
         let barLeft = rect.left - barW - gap;
@@ -376,6 +423,7 @@
     }
 
     const bar = ensureEvalBar();
+    bar.setAttribute("data-theme", getActiveThemeKey());
     scheduleSyncPosition();
 
     const board = getExactBoardElement();
@@ -468,12 +516,13 @@
 
   function renderHologramSquares(parent, topMove, flipped) {
     if (!topMove || topMove.length < 4) return;
+    const pal = getActivePalette();
     const from = squareToCoords(topMove.slice(0, 2), flipped);
     const to = squareToCoords(topMove.slice(2, 4), flipped);
 
     const sqLayer = createSvgEl("g");
 
-    // Source Square: Subtle Translucent Cyan Pad + Corner Brackets
+    // Source Square: Subtle Translucent Pad + Corner Brackets
     sqLayer.appendChild(
       createSvgEl("rect", {
         x: from.col * 100 + 5,
@@ -481,12 +530,14 @@
         width: 90,
         height: 90,
         rx: 10,
-        fill: "rgba(0, 229, 195, 0.12)",
-        stroke: "rgba(56, 189, 248, 0.35)",
+        fill: pal.secondary,
+        "fill-opacity": "0.14",
+        stroke: pal.secondary,
+        "stroke-opacity": "0.45",
         "stroke-width": "1.5"
       })
     );
-    drawCornerBrackets(sqLayer, from.col, from.row, "#38bdf8", 8, 15, 2.5);
+    drawCornerBrackets(sqLayer, from.col, from.row, pal.secondary, 8, 15, 2.5);
 
     // Destination Square: Sleek Target Reticle (No Heavy Filters!)
     sqLayer.appendChild(
@@ -496,8 +547,10 @@
         width: 92,
         height: 92,
         rx: 11,
-        fill: "rgba(0, 229, 195, 0.16)",
-        stroke: "rgba(0, 229, 195, 0.55)",
+        fill: pal.accent,
+        "fill-opacity": "0.16",
+        stroke: pal.accent,
+        "stroke-opacity": "0.62",
         "stroke-width": "1.5"
       })
     );
@@ -507,13 +560,13 @@
         cy: to.y,
         r: 33,
         fill: "none",
-        stroke: "#00e5c3",
+        stroke: pal.accent,
         "stroke-width": "2",
         "stroke-dasharray": "14 7",
-        opacity: "0.8"
+        opacity: "0.82"
       })
     );
-    drawCornerBrackets(sqLayer, to.col, to.row, "#00e5c3", 6, 20, 3.2);
+    drawCornerBrackets(sqLayer, to.col, to.row, pal.accent, 6, 20, 3.2);
 
     parent.appendChild(sqLayer);
   }
@@ -521,7 +574,8 @@
   function renderHologramArrow(parent, defs, item, rankIdx, flipped) {
     const move = item.move;
     if (!move || move.length < 4) return;
-    const theme = HOLO_THEMES[Math.min(rankIdx, HOLO_THEMES.length - 1)];
+    const pal = getActivePalette();
+    const theme = pal.arrows[Math.min(rankIdx, pal.arrows.length - 1)];
 
     const from = squareToCoords(move.slice(0, 2), flipped);
     const to = squareToCoords(move.slice(2, 4), flipped);
@@ -667,17 +721,17 @@
           y: 0,
           width: pillW,
           height: pillH,
-          rx: 6,
-          fill: "rgba(11, 17, 32, 0.90)",
-          stroke: "#00e5c3",
-          "stroke-width": "1.4"
+          rx: 7,
+          fill: pal.pillBg,
+          stroke: pal.accent,
+          "stroke-width": "1.5"
         })
       );
       const txt = createSvgEl("text", {
         x: pillW / 2,
         y: 16.2,
         "text-anchor": "middle",
-        fill: "#f8fafc",
+        fill: pal.pillText,
         "font-family": "Consolas, 'Segoe UI', monospace",
         "font-size": "13",
         "font-weight": "bold"
@@ -707,9 +761,10 @@
     const flipped = isBoardFlipped(board);
     renderHologramSquares(svg, lines[0]?.move, flipped);
 
+    const pal = getActivePalette();
     const topLines = lines.slice(0, 3);
     for (let i = topLines.length - 1; i >= 0; i--) {
-      const rankIdx = Math.min((topLines[i].rank || i + 1) - 1, HOLO_THEMES.length - 1);
+      const rankIdx = Math.min((topLines[i].rank || i + 1) - 1, pal.arrows.length - 1);
       renderHologramArrow(svg, defs, topLines[i], rankIdx, flipped);
     }
   }
@@ -734,10 +789,18 @@
       return;
     }
     const badge = ensureBadge();
+    badge.setAttribute("data-theme", getActiveThemeKey());
     badge.style.display = "flex";
     const top = lines[0];
+    badge.textContent = "";
+    const dot = document.createElement("span");
+    dot.className = "holo-dot";
+    badge.appendChild(dot);
     if (!top) {
-      badge.innerHTML = `<span class="holo-dot"></span><span class="eval-meta">${boardStatus}</span>`;
+      const meta = document.createElement("span");
+      meta.className = "eval-meta";
+      meta.textContent = boardStatus;
+      badge.appendChild(meta);
       return;
     }
     const scoreText =
@@ -745,12 +808,18 @@
         ? `M${top.score}`
         : `${top.score >= 0 ? "+" : ""}${(top.score / 100).toFixed(2)}`;
     const engName = engine?.name || "Engine";
-    badge.innerHTML = `
-      <span class="holo-dot"></span>
-      <span class="eval-score">${scoreText}</span>
-      <span class="eval-move">${top.move}</span>
-      <span class="eval-meta">D${top.depth} · ${engName}</span>
-    `;
+    const scoreEl = document.createElement("span");
+    scoreEl.className = "eval-score";
+    scoreEl.textContent = scoreText;
+    const moveEl = document.createElement("span");
+    moveEl.className = "eval-move";
+    moveEl.textContent = top.move;
+    const metaEl = document.createElement("span");
+    metaEl.className = "eval-meta";
+    metaEl.textContent = `D${top.depth} · ${engName}`;
+    badge.appendChild(scoreEl);
+    badge.appendChild(moveEl);
+    badge.appendChild(metaEl);
   }
 
   // ---------------------------------------------------------
@@ -778,6 +847,7 @@
     if (msg.type === "UPDATE_PREFS") {
       Object.assign(userPrefs, msg.prefs);
       chrome.storage.local.set(userPrefs);
+      syncElementThemes();
       updateVisibilityStates();
       if (!userPrefs.enabled) {
         clearOverlay();
@@ -786,6 +856,10 @@
       }
       if (userPrefs.showEvalBar) {
         renderEvalBar(currentLines);
+      }
+      if (userPrefs.showBadge) {
+        const activeEng = serverState?.engines?.find((e) => e.id === serverState.active_engine_id);
+        renderBadge(currentLines, activeEng);
       }
       if (userPrefs.enabled || userPrefs.showEvalBar || userPrefs.showBadge) {
         requestBridgeScan(true);

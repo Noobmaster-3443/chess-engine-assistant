@@ -6,7 +6,7 @@ import sys
 import threading
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
-from typing import Any, Dict, Optional, Set
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 import websockets
 
@@ -18,37 +18,168 @@ from engine_manager import (
 )
 
 
-# En Croissant-Inspired Sleek Dark Palette
-BG_APP = "#141518"
-BG_PANEL = "#1a1b1e"
-BG_CARD = "#25262b"
-BG_CARD_HOVER = "#2c2e33"
-BG_INPUT = "#25262b"
-BORDER_SUBTLE = "#2c2e33"
-BORDER_ACTIVE = "#339af0"
-ACCENT_BLUE = "#228be6"
-ACCENT_BLUE_HOVER = "#1c7ed6"
-ACCENT_GREEN = "#12b886"
-TEXT_MAIN = "#f8f9fa"
-TEXT_SUB = "#909296"
-TEXT_MUTED = "#5c5f66"
-DANGER = "#fa5252"
+# ---------------------------------------------------------
+# Curated Theme Palettes (Synced with Browser Extension)
+# ---------------------------------------------------------
+THEME_LABELS = {
+    "obsidian": "Obsidian Emerald",
+    "midnight": "Midnight Sapphire",
+    "lichess": "Classic Walnut",
+    "pearl": "Pearl Light",
+}
+
+THEMES: Dict[str, Dict[str, str]] = {
+    "obsidian": {
+        "bg_app": "#0d0f14",
+        "bg_panel": "#14171f",
+        "bg_card": "#1b1f29",
+        "bg_card_hover": "#232836",
+        "bg_input": "#10131a",
+        "bg_log": "#090b0f",
+        "border_subtle": "#262c3b",
+        "border_strong": "#363f54",
+        "accent": "#10b981",
+        "accent_hover": "#059669",
+        "accent_fg": "#041a12",
+        "accent_soft": "#102a22",
+        "accent_soft_fg": "#34d399",
+        "accent_secondary": "#22d3ee",
+        "text_main": "#f1f5f9",
+        "text_sub": "#94a3b8",
+        "text_muted": "#728098",
+        "danger": "#f43f5e",
+        "danger_soft": "#2c141d",
+        "scroll_trough": "#14171f",
+        "scroll_thumb": "#333c4f",
+        "scroll_thumb_active": "#475569",
+        "check_bg": "#1b1f29",
+        "check_select": "#10b981",
+        "menu_bg": "#1b1f29",
+        "menu_fg": "#f1f5f9",
+        "menu_active_bg": "#10b981",
+        "menu_active_fg": "#041a12",
+    },
+    "midnight": {
+        "bg_app": "#090d16",
+        "bg_panel": "#0f1624",
+        "bg_card": "#162033",
+        "bg_card_hover": "#1e2c45",
+        "bg_input": "#0b111d",
+        "bg_log": "#060911",
+        "border_subtle": "#22304a",
+        "border_strong": "#33486e",
+        "accent": "#38bdf8",
+        "accent_hover": "#0ea5e9",
+        "accent_fg": "#041522",
+        "accent_soft": "#10253a",
+        "accent_soft_fg": "#7dd3fc",
+        "accent_secondary": "#818cf8",
+        "text_main": "#f8fafc",
+        "text_sub": "#94a3b8",
+        "text_muted": "#7084a1",
+        "danger": "#fb7185",
+        "danger_soft": "#2e1420",
+        "scroll_trough": "#0f1624",
+        "scroll_thumb": "#2c3d5c",
+        "scroll_thumb_active": "#435c85",
+        "check_bg": "#162033",
+        "check_select": "#38bdf8",
+        "menu_bg": "#162033",
+        "menu_fg": "#f8fafc",
+        "menu_active_bg": "#38bdf8",
+        "menu_active_fg": "#041522",
+    },
+    "lichess": {
+        "bg_app": "#161512",
+        "bg_panel": "#1f1d19",
+        "bg_card": "#26241f",
+        "bg_card_hover": "#312e28",
+        "bg_input": "#141310",
+        "bg_log": "#100f0c",
+        "border_subtle": "#36332c",
+        "border_strong": "#4d473d",
+        "accent": "#d97706",
+        "accent_hover": "#b45309",
+        "accent_fg": "#1c0e02",
+        "accent_soft": "#302212",
+        "accent_soft_fg": "#fbbf24",
+        "accent_secondary": "#84cc16",
+        "text_main": "#f5f0e6",
+        "text_sub": "#b3aa9c",
+        "text_muted": "#8a8072",
+        "danger": "#ef4444",
+        "danger_soft": "#321818",
+        "scroll_trough": "#1f1d19",
+        "scroll_thumb": "#454036",
+        "scroll_thumb_active": "#5c5548",
+        "check_bg": "#26241f",
+        "check_select": "#d97706",
+        "menu_bg": "#26241f",
+        "menu_fg": "#f5f0e6",
+        "menu_active_bg": "#d97706",
+        "menu_active_fg": "#1c0e02",
+    },
+    "pearl": {
+        "bg_app": "#f1f5f9",
+        "bg_panel": "#ffffff",
+        "bg_card": "#f8fafc",
+        "bg_card_hover": "#eef2f6",
+        "bg_input": "#f8fafc",
+        "bg_log": "#0f172a",
+        "border_subtle": "#cbd5e1",
+        "border_strong": "#94a3b8",
+        "accent": "#059669",
+        "accent_hover": "#047857",
+        "accent_fg": "#ffffff",
+        "accent_soft": "#dcfce7",
+        "accent_soft_fg": "#047857",
+        "accent_secondary": "#0284c7",
+        "text_main": "#0f172a",
+        "text_sub": "#475569",
+        "text_muted": "#64748b",
+        "danger": "#e11d48",
+        "danger_soft": "#ffe4e6",
+        "scroll_trough": "#f1f5f9",
+        "scroll_thumb": "#cbd5e1",
+        "scroll_thumb_active": "#94a3b8",
+        "check_bg": "#ffffff",
+        "check_select": "#059669",
+        "menu_bg": "#ffffff",
+        "menu_fg": "#0f172a",
+        "menu_active_bg": "#059669",
+        "menu_active_fg": "#ffffff",
+    },
+}
 
 
-def get_engine_badge_style(name: str):
+def get_engine_badge_style(name: str, is_light: bool = False) -> Tuple[str, str, str]:
     low = name.lower()
-    if "maia" in low or "lc0" in low or "leela" in low:
-        return ("820", "#e64980", "#2b1622")
+    if "maia" in low:
+        return ("M", "#db2777" if is_light else "#f472b6", "#fce7f3" if is_light else "#2d1624")
+    if "lc0" in low or "leela" in low:
+        return ("λ", "#7c3aed" if is_light else "#a78bfa", "#ede9fe" if is_light else "#221a36")
+    if "fairy" in low:
+        return ("♛", "#d97706" if is_light else "#fbbf24", "#fef3c7" if is_light else "#2d2210")
     if "stockfish" in low:
-        return ("♞", "#40c057", "#14291d")
+        return ("♞", "#059669" if is_light else "#34d399", "#d1fae5" if is_light else "#122b21")
     if "rubi" in low:
-        return ("♟", "#fa5252", "#2b1618")
+        return ("♟", "#e11d48" if is_light else "#fb7185", "#ffe4e6" if is_light else "#2f161e")
     if "rodent" in low:
-        return ("⚙", "#339af0", "#142233")
+        return ("⚙", "#0284c7" if is_light else "#38bdf8", "#e0f2fe" if is_light else "#122638")
     if "komodo" in low or "dragon" in low:
-        return ("🐉", "#fab005", "#2b2210")
+        return ("🐉", "#b45309" if is_light else "#f59e0b", "#fef3c7" if is_light else "#2b2110")
     initials = "".join(w[0] for w in name.split()[:2]).upper() or "AI"
-    return (initials[:3], "#38bdf8", "#132533")
+    return (initials[:2], "#0284c7" if is_light else "#38bdf8", "#e0f2fe" if is_light else "#132533")
+
+
+def format_search_summary(eng: Dict[str, Any]) -> str:
+    mode = eng.get("search_mode", "Depth")
+    val = eng.get("search_value", 16)
+    if mode == "Nodes":
+        return f"{val:,} nodes" if isinstance(val, int) else f"{val} nodes"
+    if mode == "Time":
+        return f"{val}s / move"
+    return f"Depth {val}"
 
 
 class EngineStudioApp:
@@ -60,6 +191,14 @@ class EngineStudioApp:
         self.engine_mgr.on_analysis_callback = self.broadcast_analysis
         self.server = None
         self.log_visible = False
+        self.log_buffer: List[str] = []
+        self.last_analysis_info: Optional[Tuple[str, str, int]] = None
+        self.search_query: str = ""
+
+        # Resolve initial theme safely
+        saved_theme = str(self.config.data.get("settings", {}).get("theme", "obsidian"))
+        self.theme_key = saved_theme if saved_theme in THEMES else "obsidian"
+        self.t = THEMES[self.theme_key]
 
         self.selected_engine_id: Optional[str] = self.config.data.get("active_engine_id")
         if not self.selected_engine_id and self.config.data["engines"]:
@@ -68,6 +207,7 @@ class EngineStudioApp:
         # Inspector form variable references
         self.inspector_vars: Dict[str, Any] = {}
         self.option_widget_vars: Dict[str, Any] = {}
+        self._save_flash_job: Optional[str] = None
 
         self.async_thread = threading.Thread(target=self._run_async_loop, daemon=True)
         self.async_thread.start()
@@ -132,12 +272,19 @@ class EngineStudioApp:
                 await self.engine_mgr.reanalyze_last()
 
         elif msg_type == "update_settings":
-            updates = {}
+            updates: Dict[str, Any] = {}
             for key in ("depth", "movetime", "multipv", "threads", "hash"):
                 if key in data:
-                    updates[key] = int(data[key])
+                    try:
+                        updates[key] = int(data[key])
+                    except (TypeError, ValueError):
+                        pass
+            if "theme" in data and str(data["theme"]) in THEMES:
+                updates["theme"] = str(data["theme"])
             if updates:
                 self.config.update_settings(**updates)
+                if "theme" in updates and updates["theme"] != self.theme_key:
+                    self._apply_theme_safe(updates["theme"], broadcast=False)
                 await self.engine_mgr.apply_options()
                 self._refresh_inspector_safe()
                 await self._broadcast(self._build_state_payload())
@@ -148,7 +295,10 @@ class EngineStudioApp:
             "type": "state",
             "engines": self.config.data["engines"],
             "active_engine_id": self.config.data["active_engine_id"],
-            "settings": self.config.data["settings"],
+            "settings": {
+                **self.config.data["settings"],
+                "theme": self.theme_key,
+            },
         }
 
     async def broadcast_analysis(self, payload: dict):
@@ -176,6 +326,78 @@ class EngineStudioApp:
         self.clients -= dead
 
     # ---------------------------------------------------------
+    # Theme Helpers
+    # ---------------------------------------------------------
+    def _configure_ttk_styles(self):
+        t = self.t
+        style = ttk.Style()
+        try:
+            style.theme_use("clam")
+        except Exception:
+            pass
+
+        style.configure(
+            "Studio.TCombobox",
+            fieldbackground=t["bg_input"],
+            background=t["bg_card"],
+            foreground=t["text_main"],
+            arrowcolor=t["text_sub"],
+            bordercolor=t["border_subtle"],
+            lightcolor=t["border_subtle"],
+            darkcolor=t["border_subtle"],
+            selectbackground=t["bg_input"],
+            selectforeground=t["text_main"],
+            padding=(6, 4),
+        )
+        style.map(
+            "Studio.TCombobox",
+            fieldbackground=[("readonly", t["bg_input"])],
+            foreground=[("readonly", t["text_main"])],
+            bordercolor=[("focus", t["accent"]), ("hover", t["border_strong"])],
+            arrowcolor=[("hover", t["text_main"])],
+        )
+
+        # Match the dropdown listbox colors to the active theme
+        self.root.option_add("*TCombobox*Listbox.background", t["bg_card"])
+        self.root.option_add("*TCombobox*Listbox.foreground", t["text_main"])
+        self.root.option_add("*TCombobox*Listbox.selectBackground", t["accent"])
+        self.root.option_add("*TCombobox*Listbox.selectForeground", t["accent_fg"])
+        self.root.option_add("*TCombobox*Listbox.borderWidth", "0")
+
+        style.configure(
+            "Studio.Vertical.TScrollbar",
+            gripcount=0,
+            background=t["scroll_thumb"],
+            darkcolor=t["scroll_thumb"],
+            lightcolor=t["scroll_thumb"],
+            troughcolor=t["scroll_trough"],
+            bordercolor=t["scroll_trough"],
+            arrowcolor=t["scroll_trough"],
+            width=8,
+        )
+        style.map(
+            "Studio.Vertical.TScrollbar",
+            background=[("active", t["scroll_thumb_active"]), ("pressed", t["accent"])],
+        )
+
+    def _set_theme(self, theme_key: str, broadcast: bool = True):
+        if theme_key not in THEMES or theme_key == self.theme_key:
+            return
+        self.theme_key = theme_key
+        self.t = THEMES[theme_key]
+        self.config.data.setdefault("settings", {})["theme"] = theme_key
+        self.config.save()
+        if hasattr(self, "search_var"):
+            self.search_query = self.search_var.get()
+        self._rebuild_gui_contents()
+        if broadcast:
+            asyncio.run_coroutine_threadsafe(self._broadcast(self._build_state_payload()), self.loop)
+
+    def _apply_theme_safe(self, theme_key: str, broadcast: bool = False):
+        if hasattr(self, "root"):
+            self.root.after(0, lambda: self._set_theme(theme_key, broadcast=broadcast))
+
+    # ---------------------------------------------------------
     # UI Helper Builders (Strictly Integer Fonts)
     # ---------------------------------------------------------
     def _make_btn(
@@ -183,13 +405,19 @@ class EngineStudioApp:
         parent,
         text,
         command,
-        bg=BG_CARD,
-        fg=TEXT_MAIN,
-        hover_bg=BG_CARD_HOVER,
+        bg=None,
+        fg=None,
+        hover_bg=None,
         padx=10,
         pady=5,
         font=("Segoe UI", 9, "bold"),
+        border_color=None,
     ):
+        t = self.t
+        bg = bg if bg is not None else t["bg_card"]
+        fg = fg if fg is not None else t["text_main"]
+        hover_bg = hover_bg if hover_bg is not None else t["bg_card_hover"]
+
         btn = tk.Button(
             parent,
             text=text,
@@ -200,6 +428,9 @@ class EngineStudioApp:
             activeforeground=fg,
             relief="flat",
             bd=0,
+            highlightthickness=1 if border_color else 0,
+            highlightbackground=border_color if border_color else bg,
+            highlightcolor=t["accent"],
             padx=padx,
             pady=pady,
             font=font,
@@ -210,51 +441,68 @@ class EngineStudioApp:
             btn.bind("<Leave>", lambda _e: btn.config(bg=bg))
         return btn
 
-    def _section_divider(self, parent, title: str):
-        wrap = tk.Frame(parent, bg=BG_PANEL)
-        wrap.pack(fill="x", pady=(14, 8))
+    def _section_divider(self, parent, title: str, right_text: str = ""):
+        t = self.t
+        wrap = tk.Frame(parent, bg=t["bg_panel"])
+        wrap.pack(fill="x", pady=(16, 8))
 
-        left_line = tk.Frame(wrap, bg=BORDER_SUBTLE, height=1)
-        left_line.pack(side="left", fill="x", expand=True, padx=(0, 10))
-
+        tk.Frame(wrap, bg=t["accent"], width=3, height=13).pack(side="left", padx=(0, 8))
         tk.Label(
             wrap,
-            text=title,
-            bg=BG_PANEL,
-            fg=TEXT_SUB,
-            font=("Segoe UI", 9),
+            text=title.upper(),
+            bg=t["bg_panel"],
+            fg=t["text_sub"],
+            font=("Segoe UI", 8, "bold"),
         ).pack(side="left")
 
-        right_line = tk.Frame(wrap, bg=BORDER_SUBTLE, height=1)
-        right_line.pack(side="left", fill="x", expand=True, padx=(10, 0))
+        tk.Frame(wrap, bg=t["border_subtle"], height=1).pack(
+            side="left", fill="x", expand=True, padx=(10, 8 if right_text else 0)
+        )
+
+        if right_text:
+            tk.Label(
+                wrap,
+                text=right_text,
+                bg=t["bg_panel"],
+                fg=t["text_muted"],
+                font=("Segoe UI", 8),
+            ).pack(side="right")
 
     def _build_gui(self):
         self.root = tk.Tk()
         self.root.title("Chess Engine Studio")
-        self.root.geometry("1120x720")
-        self.root.minsize(920, 600)
-        self.root.configure(bg=BG_APP)
+        self.root.geometry("1160x740")
+        self.root.minsize(940, 620)
+        self._rebuild_gui_contents()
+        self.root.protocol("WM_DELETE_WINDOW", self._on_close)
 
-        # Style ttk Combobox for dark mode
-        style = ttk.Style()
-        try:
-            style.theme_use("clam")
-        except Exception:
-            pass
-        style.configure(
-            "Dark.TCombobox",
-            fieldbackground=BG_INPUT,
-            background=BG_CARD,
-            foreground=TEXT_MAIN,
-            arrowcolor=TEXT_SUB,
-            bordercolor=BORDER_SUBTLE,
-            lightcolor=BORDER_SUBTLE,
-            darkcolor=BORDER_SUBTLE,
+    def _rebuild_gui_contents(self):
+        t = self.t
+        if self._save_flash_job:
+            try:
+                self.root.after_cancel(self._save_flash_job)
+            except Exception:
+                pass
+            self._save_flash_job = None
+
+        for child in self.root.winfo_children():
+            child.destroy()
+
+        self.root.configure(bg=t["bg_app"])
+        self._configure_ttk_styles()
+
+        # Top Menu Bar (File / View / Theme / Help)
+        menu_opts = dict(
+            tearoff=0,
+            bg=t["menu_bg"],
+            fg=t["menu_fg"],
+            activebackground=t["menu_active_bg"],
+            activeforeground=t["menu_active_fg"],
+            bd=0,
         )
+        menubar = tk.Menu(self.root, **menu_opts)
 
-        # Top Menu Bar (File / View / Help)
-        menubar = tk.Menu(self.root)
-        file_menu = tk.Menu(menubar, tearoff=0)
+        file_menu = tk.Menu(menubar, **menu_opts)
         file_menu.add_command(label="+ เพิ่มเอนจิน (.exe)...", command=self._add_engine_dialog)
         file_menu.add_command(label="📁 สแกนทั้งโฟลเดอร์...", command=self._scan_folder_dialog)
         file_menu.add_separator()
@@ -266,55 +514,116 @@ class EngineStudioApp:
         file_menu.add_command(label="ออกจากโปรแกรม", command=self._on_close)
         menubar.add_cascade(label="File", menu=file_menu)
 
-        view_menu = tk.Menu(menubar, tearoff=0)
+        view_menu = tk.Menu(menubar, **menu_opts)
         view_menu.add_command(label="แสดง / ซ่อน Log", command=self._toggle_log)
         view_menu.add_command(label="สแกนค่า UCI ของเอนจินใหม่", command=self._reprobe_selected_engine)
         menubar.add_cascade(label="View", menu=view_menu)
 
-        help_menu = tk.Menu(menubar, tearoff=0)
+        theme_menu = tk.Menu(menubar, **menu_opts)
+        for key, label in THEME_LABELS.items():
+            prefix = "● " if key == self.theme_key else "    "
+            theme_menu.add_command(
+                label=f"{prefix}{label}",
+                command=lambda k=key: self._set_theme(k, broadcast=True),
+            )
+        menubar.add_cascade(label="Theme", menu=theme_menu)
+
+        help_menu = tk.Menu(menubar, **menu_opts)
         help_menu.add_command(label="วิธีใช้งานด่วน", command=self._show_help_dialog)
         menubar.add_cascade(label="Help", menu=help_menu)
         self.root.config(menu=menubar)
 
-        # Top Title Header Bar
-        top_bar = tk.Frame(self.root, bg=BG_APP, padx=20, pady=12)
-        top_bar.pack(fill="x")
+        # Top Header Bar
+        header = tk.Frame(self.root, bg=t["bg_panel"], padx=20, pady=12)
+        header.pack(fill="x")
+        tk.Frame(self.root, bg=t["border_subtle"], height=1).pack(fill="x")
 
-        title_left = tk.Frame(top_bar, bg=BG_APP)
+        title_left = tk.Frame(header, bg=t["bg_panel"])
         title_left.pack(side="left")
 
-        tk.Label(
+        emblem = tk.Label(
             title_left,
-            text="Engines",
-            bg=BG_APP,
-            fg=TEXT_MAIN,
-            font=("Segoe UI", 18, "bold"),
-        ).pack(side="left")
-
-        self._make_btn(
-            title_left,
-            text="📁",
-            command=self._scan_folder_dialog,
-            bg=BG_APP,
-            fg=TEXT_SUB,
-            hover_bg=BG_CARD,
-            padx=8,
+            text="♞",
+            bg=t["accent_soft"],
+            fg=t["accent_soft_fg"],
+            font=("Segoe UI", 16, "bold"),
+            width=2,
+            height=1,
+            highlightbackground=t["accent"],
+            highlightthickness=1,
+            padx=4,
             pady=2,
-            font=("Segoe UI", 13),
-        ).pack(side="left", padx=(6, 0))
+        )
+        emblem.pack(side="left", padx=(0, 12))
 
-        # Right Header Status + Desktop Shortcut Button
-        header_right = tk.Frame(top_bar, bg=BG_APP)
+        brand_text = tk.Frame(title_left, bg=t["bg_panel"])
+        brand_text.pack(side="left")
+        tk.Label(
+            brand_text,
+            text="Chess Engine Studio",
+            bg=t["bg_panel"],
+            fg=t["text_main"],
+            font=("Segoe UI", 14, "bold"),
+            anchor="w",
+        ).pack(anchor="w")
+        tk.Label(
+            brand_text,
+            text="Local UCI Engine Manager · Realtime Chess.com Sync",
+            bg=t["bg_panel"],
+            fg=t["text_muted"],
+            font=("Segoe UI", 8),
+            anchor="w",
+        ).pack(anchor="w")
+
+        # Header Right Controls: Theme Picker + Scan + Shortcut + Connection Pill
+        header_right = tk.Frame(header, bg=t["bg_panel"])
         header_right.pack(side="right")
+
+        theme_wrap = tk.Frame(header_right, bg=t["bg_panel"])
+        theme_wrap.pack(side="left", padx=(0, 10))
+        tk.Label(
+            theme_wrap,
+            text="ธีม",
+            bg=t["bg_panel"],
+            fg=t["text_muted"],
+            font=("Segoe UI", 8, "bold"),
+        ).pack(side="left", padx=(0, 5))
+
+        self.theme_var = tk.StringVar(value=THEME_LABELS[self.theme_key])
+        theme_combo = ttk.Combobox(
+            theme_wrap,
+            textvariable=self.theme_var,
+            values=list(THEME_LABELS.values()),
+            state="readonly",
+            style="Studio.TCombobox",
+            width=16,
+            font=("Segoe UI", 8),
+        )
+        theme_combo.pack(side="left")
+        theme_combo.bind("<<ComboboxSelected>>", self._on_theme_combo_change)
 
         self._make_btn(
             header_right,
-            text="🖥 สร้างไอคอนหน้าจอ",
+            text="📁 สแกนโฟลเดอร์",
+            command=self._scan_folder_dialog,
+            bg=t["bg_card"],
+            fg=t["text_sub"],
+            hover_bg=t["bg_card_hover"],
+            border_color=t["border_subtle"],
+            padx=9,
+            pady=4,
+            font=("Segoe UI", 8, "bold"),
+        ).pack(side="left", padx=(0, 6))
+
+        self._make_btn(
+            header_right,
+            text="🖥 ไอคอนหน้าจอ",
             command=self._create_desktop_shortcut,
-            bg=BG_CARD,
-            fg=TEXT_SUB,
-            hover_bg=BG_CARD_HOVER,
-            padx=10,
+            bg=t["bg_card"],
+            fg=t["text_sub"],
+            hover_bg=t["bg_card_hover"],
+            border_color=t["border_subtle"],
+            padx=9,
             pady=4,
             font=("Segoe UI", 8, "bold"),
         ).pack(side="left", padx=(0, 10))
@@ -322,76 +631,128 @@ class EngineStudioApp:
         self.status_pill = tk.Label(
             header_right,
             text="● รอการเชื่อมต่อเบราว์เซอร์",
-            bg=BG_CARD,
-            fg=TEXT_SUB,
-            font=("Segoe UI", 9, "bold"),
-            padx=12,
-            pady=4,
+            bg=t["bg_card"],
+            fg=t["text_sub"],
+            highlightbackground=t["border_subtle"],
+            highlightthickness=1,
+            font=("Segoe UI", 8, "bold"),
+            padx=11,
+            pady=5,
         )
         self.status_pill.pack(side="left")
 
-        # Main Split Content Area (Left Cards Grid + Right Inspector)
-        body = tk.Frame(self.root, bg=BG_APP, padx=20)
+        # Main Split Body (Responsive Grid Layout)
+        body = tk.Frame(self.root, bg=t["bg_app"], padx=18, pady=14)
         body.pack(fill="both", expand=True)
+        body.columnconfigure(0, weight=47, uniform="main_split")
+        body.columnconfigure(1, weight=53, uniform="main_split")
+        body.rowconfigure(0, weight=1)
 
-        # --- LEFT PANE (Engines Grid) ---
+        # --- LEFT PANE (Engines Library) ---
         left_pane = tk.Frame(
             body,
-            bg=BG_PANEL,
-            highlightbackground=BORDER_SUBTLE,
+            bg=t["bg_panel"],
+            highlightbackground=t["border_subtle"],
             highlightthickness=1,
             padx=14,
             pady=14,
         )
-        left_pane.place(relx=0.0, rely=0.0, relwidth=0.47, relheight=1.0)
+        left_pane.grid(row=0, column=0, sticky="nsew", padx=(0, 8))
 
-        # Search + "+" Add Button Row
-        search_row = tk.Frame(left_pane, bg=BG_PANEL)
-        search_row.pack(fill="x", pady=(0, 12))
+        left_head = tk.Frame(left_pane, bg=t["bg_panel"])
+        left_head.pack(fill="x", pady=(0, 10))
+
+        tk.Label(
+            left_head,
+            text="ENGINES LIBRARY",
+            bg=t["bg_panel"],
+            fg=t["text_sub"],
+            font=("Segoe UI", 8, "bold"),
+        ).pack(side="left")
+
+        self.engine_count_lbl = tk.Label(
+            left_head,
+            text="0",
+            bg=t["bg_card"],
+            fg=t["text_sub"],
+            font=("Segoe UI", 8, "bold"),
+            padx=7,
+            pady=1,
+        )
+        self.engine_count_lbl.pack(side="left", padx=(8, 0))
+
+        # Search + "+" Add Row
+        search_row = tk.Frame(left_pane, bg=t["bg_panel"])
+        search_row.pack(fill="x", pady=(0, 10))
 
         search_box = tk.Frame(
             search_row,
-            bg=BG_INPUT,
-            highlightbackground=BORDER_SUBTLE,
+            bg=t["bg_input"],
+            highlightbackground=t["border_subtle"],
             highlightthickness=1,
             padx=8,
             pady=4,
         )
         search_box.pack(side="left", fill="x", expand=True, padx=(0, 8))
 
-        tk.Label(search_box, text="🔍", bg=BG_INPUT, fg=TEXT_MUTED, font=("Segoe UI", 9)).pack(side="left", padx=(0, 6))
-        self.search_var = tk.StringVar()
+        tk.Label(
+            search_box,
+            text="🔍",
+            bg=t["bg_input"],
+            fg=t["text_muted"],
+            font=("Segoe UI", 9),
+        ).pack(side="left", padx=(0, 6))
+
+        self.search_var = tk.StringVar(value=self.search_query)
         self.search_var.trace_add("write", lambda *_: self._render_engine_grid())
         self.search_entry = tk.Entry(
             search_box,
             textvariable=self.search_var,
-            bg=BG_INPUT,
-            fg=TEXT_MAIN,
-            insertbackground=TEXT_MAIN,
+            bg=t["bg_input"],
+            fg=t["text_main"],
+            insertbackground=t["text_main"],
             relief="flat",
-            font=("Segoe UI", 10),
+            font=("Segoe UI", 9),
         )
         self.search_entry.pack(side="left", fill="x", expand=True)
 
+        clear_search = self._make_btn(
+            search_box,
+            text="×",
+            command=lambda: self.search_var.set(""),
+            bg=t["bg_input"],
+            fg=t["text_muted"],
+            hover_bg=t["bg_card_hover"],
+            padx=5,
+            pady=0,
+            font=("Segoe UI", 9, "bold"),
+        )
+        clear_search.pack(side="right")
+
         self._make_btn(
             search_row,
-            text="+",
+            text="+ เพิ่มเอนจิน",
             command=self._add_engine_dialog,
-            bg=BG_CARD,
-            fg=TEXT_MAIN,
-            hover_bg=ACCENT_BLUE,
+            bg=t["accent"],
+            fg=t["accent_fg"],
+            hover_bg=t["accent_hover"],
             padx=12,
-            pady=3,
-            font=("Segoe UI", 12, "bold"),
+            pady=6,
+            font=("Segoe UI", 9, "bold"),
         ).pack(side="right")
 
         # Scrollable 2-Column Engine Cards Canvas
-        grid_wrap = tk.Frame(left_pane, bg=BG_PANEL)
+        grid_wrap = tk.Frame(left_pane, bg=t["bg_panel"])
         grid_wrap.pack(fill="both", expand=True)
 
-        self.grid_canvas = tk.Canvas(grid_wrap, bg=BG_PANEL, highlightthickness=0, bd=0)
-        grid_scroll = tk.Scrollbar(grid_wrap, orient="vertical", command=self.grid_canvas.yview)
-        self.grid_inner = tk.Frame(self.grid_canvas, bg=BG_PANEL)
+        self.grid_canvas = tk.Canvas(grid_wrap, bg=t["bg_panel"], highlightthickness=0, bd=0)
+        grid_scroll = ttk.Scrollbar(
+            grid_wrap,
+            orient="vertical",
+            command=self.grid_canvas.yview,
+            style="Studio.Vertical.TScrollbar",
+        )
+        self.grid_inner = tk.Frame(self.grid_canvas, bg=t["bg_panel"])
 
         self.grid_inner.bind(
             "<Configure>",
@@ -405,20 +766,25 @@ class EngineStudioApp:
         self.grid_canvas.configure(yscrollcommand=grid_scroll.set)
 
         self.grid_canvas.pack(side="left", fill="both", expand=True)
-        grid_scroll.pack(side="right", fill="y")
+        grid_scroll.pack(side="right", fill="y", padx=(4, 0))
 
         # --- RIGHT PANE (Engine Settings Inspector) ---
         right_pane = tk.Frame(
             body,
-            bg=BG_PANEL,
-            highlightbackground=BORDER_SUBTLE,
+            bg=t["bg_panel"],
+            highlightbackground=t["border_subtle"],
             highlightthickness=1,
         )
-        right_pane.place(relx=0.485, rely=0.0, relwidth=0.515, relheight=1.0)
+        right_pane.grid(row=0, column=1, sticky="nsew", padx=(8, 0))
 
-        self.insp_canvas = tk.Canvas(right_pane, bg=BG_PANEL, highlightthickness=0, bd=0)
-        insp_scroll = tk.Scrollbar(right_pane, orient="vertical", command=self.insp_canvas.yview)
-        self.insp_inner = tk.Frame(self.insp_canvas, bg=BG_PANEL, padx=20, pady=16)
+        self.insp_canvas = tk.Canvas(right_pane, bg=t["bg_panel"], highlightthickness=0, bd=0)
+        insp_scroll = ttk.Scrollbar(
+            right_pane,
+            orient="vertical",
+            command=self.insp_canvas.yview,
+            style="Studio.Vertical.TScrollbar",
+        )
+        self.insp_inner = tk.Frame(self.insp_canvas, bg=t["bg_panel"], padx=20, pady=16)
 
         self.insp_inner.bind(
             "<Configure>",
@@ -432,59 +798,119 @@ class EngineStudioApp:
         self.insp_canvas.configure(yscrollcommand=insp_scroll.set)
 
         self.insp_canvas.pack(side="left", fill="both", expand=True)
-        insp_scroll.pack(side="right", fill="y")
+        insp_scroll.pack(side="right", fill="y", padx=(0, 2))
 
-        # Mouse wheel scrolling support
         self._bind_mousewheel(self.grid_canvas)
         self._bind_mousewheel(self.insp_canvas)
 
         # Bottom Status Footer
-        footer = tk.Frame(self.root, bg=BG_APP, padx=20, pady=8)
+        tk.Frame(self.root, bg=t["border_subtle"], height=1).pack(fill="x")
+        footer = tk.Frame(self.root, bg=t["bg_panel"], padx=20, pady=8)
         footer.pack(fill="x")
 
+        live_wrap = tk.Frame(footer, bg=t["bg_panel"])
+        live_wrap.pack(side="left")
+
+        self.live_dot = tk.Label(
+            live_wrap,
+            text="●",
+            bg=t["bg_panel"],
+            fg=t["accent"],
+            font=("Segoe UI", 9),
+        )
+        self.live_dot.pack(side="left", padx=(0, 6))
+
         self.live_lbl = tk.Label(
-            footer,
+            live_wrap,
             text="พร้อมวิเคราะห์ · เปิดหน้า Chess.com เพื่อเริ่มใช้งาน",
-            bg=BG_APP,
-            fg=ACCENT_GREEN,
+            bg=t["bg_panel"],
+            fg=t["text_sub"],
             font=("Segoe UI", 9, "bold"),
         )
         self.live_lbl.pack(side="left")
 
-        self.toggle_log_btn = self._make_btn(
-            footer,
-            text="ดู Log",
-            command=self._toggle_log,
-            bg=BG_APP,
-            fg=TEXT_SUB,
-            hover_bg=BG_CARD,
+        footer_right = tk.Frame(footer, bg=t["bg_panel"])
+        footer_right.pack(side="right")
+
+        self.clear_log_btn = self._make_btn(
+            footer_right,
+            text="ล้าง Log",
+            command=self._clear_log,
+            bg=t["bg_panel"],
+            fg=t["text_muted"],
+            hover_bg=t["bg_card"],
             padx=8,
             pady=2,
             font=("Segoe UI", 8),
         )
+        self.toggle_log_btn = self._make_btn(
+            footer_right,
+            text="ซ่อน Log" if self.log_visible else "ดู Log",
+            command=self._toggle_log,
+            bg=t["bg_card"],
+            fg=t["text_sub"],
+            hover_bg=t["bg_card_hover"],
+            border_color=t["border_subtle"],
+            padx=10,
+            pady=2,
+            font=("Segoe UI", 8, "bold"),
+        )
         self.toggle_log_btn.pack(side="right")
+        if self.log_visible:
+            self.clear_log_btn.pack(side="right", padx=(0, 6))
 
-        self.log_frame = tk.Frame(self.root, bg=BG_PANEL, padx=20, pady=4)
-        self.log_text = tk.Text(
+        self.log_frame = tk.Frame(self.root, bg=t["bg_app"], padx=18, pady=8)
+        log_border = tk.Frame(
             self.log_frame,
-            height=5,
-            bg="#0d0e11",
-            fg=TEXT_SUB,
+            bg=t["bg_log"],
+            highlightbackground=t["border_subtle"],
+            highlightthickness=1,
+        )
+        log_border.pack(fill="both", expand=True)
+        self.log_text = tk.Text(
+            log_border,
+            height=6,
+            bg=t["bg_log"],
+            fg="#cbd5e1",
+            insertbackground="#cbd5e1",
             font=("Consolas", 8),
-            state="disabled",
+            state="normal",
             borderwidth=0,
-            padx=8,
+            padx=10,
             pady=6,
         )
         self.log_text.pack(fill="both", expand=True)
+        if self.log_buffer:
+            self.log_text.insert(tk.END, "\n".join(self.log_buffer) + "\n")
+            self.log_text.see(tk.END)
+        self.log_text.config(state="disabled")
+
+        if self.log_visible:
+            self.log_frame.pack(fill="x")
+
+        # Restore live connection/analysis state
+        self._apply_client_count_ui(len(self.clients))
+        if self.last_analysis_info:
+            m, sc, dp = self.last_analysis_info
+            self.live_lbl.config(
+                text=f"ตาเดินแนะนำ: {m}   ·   คะแนน: {sc}   ·   Depth {dp}",
+                fg=t["accent_soft_fg"],
+            )
 
         self._render_engine_grid()
         self._render_inspector()
-        self.root.protocol("WM_DELETE_WINDOW", self._on_close)
+
+    def _on_theme_combo_change(self, _event=None):
+        chosen_label = self.theme_var.get()
+        for key, label in THEME_LABELS.items():
+            if label == chosen_label:
+                self.root.after(0, lambda k=key: self._set_theme(k, broadcast=True))
+                return
 
     def _bind_mousewheel(self, canvas: tk.Canvas):
         def _on_wheel(event):
-            canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
+            if canvas.winfo_exists():
+                canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
         canvas.bind("<Enter>", lambda _e: canvas.bind_all("<MouseWheel>", _on_wheel))
         canvas.bind("<Leave>", lambda _e: canvas.unbind_all("<MouseWheel>"))
 
@@ -492,44 +918,66 @@ class EngineStudioApp:
     # Left Pane: 2-Column Engine Cards Grid
     # ---------------------------------------------------------
     def _render_engine_grid(self):
+        t = self.t
+        is_light = self.theme_key == "pearl"
         for w in self.grid_inner.winfo_children():
             w.destroy()
 
         query = self.search_var.get().strip().lower() if hasattr(self, "search_var") else ""
+        all_engines = self.config.data["engines"]
         engines = [
-            e for e in self.config.data["engines"]
+            e for e in all_engines
             if not query or query in e["name"].lower() or query in os.path.basename(e["path"]).lower()
         ]
+        if hasattr(self, "engine_count_lbl"):
+            label = f"{len(engines)}/{len(all_engines)}" if query else str(len(all_engines))
+            self.engine_count_lbl.config(text=label)
+
         active_id = self.config.data.get("active_engine_id")
 
         if not engines:
-            empty = tk.Frame(self.grid_inner, bg=BG_CARD, padx=18, pady=28)
+            empty = tk.Frame(
+                self.grid_inner,
+                bg=t["bg_card"],
+                highlightbackground=t["border_subtle"],
+                highlightthickness=1,
+                padx=20,
+                pady=32,
+            )
             empty.pack(fill="x", pady=8)
             tk.Label(
                 empty,
-                text="ยังไม่มีเอนจินในรายการ",
-                bg=BG_CARD,
-                fg=TEXT_MAIN,
+                text="♞",
+                bg=t["bg_card"],
+                fg=t["accent"],
+                font=("Segoe UI", 24),
+            ).pack(pady=(0, 6))
+            tk.Label(
+                empty,
+                text="ไม่พบเอนจินที่ตรงเงื่อนไข" if query else "ยังไม่มีเอนจินในรายการ",
+                bg=t["bg_card"],
+                fg=t["text_main"],
                 font=("Segoe UI", 11, "bold"),
             ).pack()
             tk.Label(
                 empty,
-                text="กดปุ่ม '+' ด้านบนขวาเพื่อเพิ่ม Stockfish, Maia (Lc0), RubiChess หรือ Rodent",
-                bg=BG_CARD,
-                fg=TEXT_SUB,
+                text="ลองล้างคำค้นหา หรือกดปุ่ม '+ เพิ่มเอนจิน' เพื่อเพิ่มไฟล์ .exe",
+                bg=t["bg_card"],
+                fg=t["text_sub"],
                 font=("Segoe UI", 9),
-                wraplength=340,
-            ).pack(pady=(4, 12))
-            self._make_btn(
-                empty,
-                text="+ เพิ่มเอนจิน (.exe)",
-                command=self._add_engine_dialog,
-                bg=ACCENT_BLUE,
-                fg="#ffffff",
-                hover_bg=ACCENT_BLUE_HOVER,
-                padx=14,
-                pady=6,
-            ).pack()
+                wraplength=320,
+            ).pack(pady=(4, 14))
+            if not query:
+                self._make_btn(
+                    empty,
+                    text="+ เพิ่มเอนจิน (.exe)",
+                    command=self._add_engine_dialog,
+                    bg=t["accent"],
+                    fg=t["accent_fg"],
+                    hover_bg=t["accent_hover"],
+                    padx=14,
+                    pady=6,
+                ).pack()
             return
 
         self.grid_inner.columnconfigure(0, weight=1, uniform="cards")
@@ -541,23 +989,24 @@ class EngineStudioApp:
             is_selected = eng["id"] == self.selected_engine_id
             is_active = eng["id"] == active_id
 
-            border_col = BORDER_ACTIVE if is_selected else BORDER_SUBTLE
+            card_bg = t["bg_card"]
+            border_col = t["accent"] if is_selected else (t["border_strong"] if is_active else t["border_subtle"])
             card = tk.Frame(
                 self.grid_inner,
-                bg=BG_CARD,
+                bg=card_bg,
                 highlightbackground=border_col,
                 highlightthickness=2 if is_selected else 1,
                 padx=12,
-                pady=10,
+                pady=11,
                 cursor="hand2",
             )
             card.grid(row=r, column=c, sticky="nsew", padx=5, pady=5)
 
-            # Top Row: Icon Badge + Name + Exe Filename
-            top_row = tk.Frame(card, bg=BG_CARD)
+            # Top Row: Icon Badge + Name + Active Pill
+            top_row = tk.Frame(card, bg=card_bg)
             top_row.pack(fill="x")
 
-            sym, fg_col, bg_col = get_engine_badge_style(eng["name"])
+            sym, fg_col, bg_col = get_engine_badge_style(eng["name"], is_light=is_light)
             badge = tk.Label(
                 top_row,
                 text=sym,
@@ -566,81 +1015,111 @@ class EngineStudioApp:
                 font=("Segoe UI", 12, "bold"),
                 width=3,
                 height=1,
+                pady=3,
             )
-            badge.pack(side="left", padx=(0, 10), pady=2)
+            badge.pack(side="left", padx=(0, 10))
 
-            name_col = tk.Frame(top_row, bg=BG_CARD)
+            name_col = tk.Frame(top_row, bg=card_bg)
             name_col.pack(side="left", fill="x", expand=True)
 
-            title_line = tk.Frame(name_col, bg=BG_CARD)
+            title_line = tk.Frame(name_col, bg=card_bg)
             title_line.pack(fill="x")
-            lbl_name = tk.Label(
+            disp_name = eng["name"]
+            if len(disp_name) > 18:
+                disp_name = disp_name[:16] + "…"
+            tk.Label(
                 title_line,
-                text=eng["name"],
-                bg=BG_CARD,
-                fg=TEXT_MAIN,
+                text=disp_name,
+                bg=card_bg,
+                fg=t["text_main"],
                 font=("Segoe UI", 10, "bold"),
                 anchor="w",
-            )
-            lbl_name.pack(side="left")
+            ).pack(side="left")
 
             if is_active:
                 tk.Label(
                     title_line,
-                    text="ON",
-                    bg="#133829",
-                    fg="#38d9a9",
+                    text="● ON",
+                    bg=t["accent_soft"],
+                    fg=t["accent_soft_fg"],
                     font=("Segoe UI", 7, "bold"),
                     padx=5,
                     pady=1,
                 ).pack(side="right")
 
             exe_name = os.path.basename(eng["path"])
-            if len(exe_name) > 26:
-                exe_name = exe_name[:23] + "..."
-            lbl_exe = tk.Label(
+            if len(exe_name) > 25:
+                exe_name = exe_name[:22] + "…"
+            tk.Label(
                 name_col,
                 text=exe_name,
-                bg=BG_CARD,
-                fg=TEXT_SUB,
+                bg=card_bg,
+                fg=t["text_muted"],
                 font=("Segoe UI", 8),
                 anchor="w",
-            )
-            lbl_exe.pack(fill="x")
+            ).pack(fill="x")
 
-            # Bottom Row: ELO on left, VERSION on right
-            bot_row = tk.Frame(card, bg=BG_CARD)
-            bot_row.pack(fill="x", pady=(12, 0))
+            # Subtle divider inside card
+            tk.Frame(card, bg=t["border_subtle"], height=1).pack(fill="x", pady=(10, 8))
 
-            elo_box = tk.Frame(bot_row, bg=BG_CARD)
+            # Bottom Metrics Row: ELO | SEARCH | VERSION
+            bot_row = tk.Frame(card, bg=card_bg)
+            bot_row.pack(fill="x")
+
+            elo_box = tk.Frame(bot_row, bg=card_bg)
             elo_box.pack(side="left")
-            tk.Label(elo_box, text="ELO", bg=BG_CARD, fg=TEXT_MUTED, font=("Segoe UI", 7, "bold")).pack(anchor="w")
+            tk.Label(elo_box, text="ELO", bg=card_bg, fg=t["text_muted"], font=("Segoe UI", 7, "bold")).pack(anchor="w")
             tk.Label(
                 elo_box,
                 text=str(eng.get("elo", 3000)),
-                bg=BG_CARD,
-                fg=TEXT_MAIN,
-                font=("Segoe UI", 10, "bold"),
+                bg=card_bg,
+                fg=t["text_main"],
+                font=("Segoe UI", 9, "bold"),
             ).pack(anchor="w")
 
-            ver_box = tk.Frame(bot_row, bg=BG_CARD)
+            ver_box = tk.Frame(bot_row, bg=card_bg)
             ver_box.pack(side="right")
-            tk.Label(ver_box, text="VERSION", bg=BG_CARD, fg=TEXT_MUTED, font=("Segoe UI", 7, "bold")).pack(anchor="e")
+            tk.Label(ver_box, text="VER", bg=card_bg, fg=t["text_muted"], font=("Segoe UI", 7, "bold")).pack(anchor="e")
             tk.Label(
                 ver_box,
                 text=str(eng.get("version", "?")),
-                bg=BG_CARD,
-                fg=TEXT_MAIN,
-                font=("Segoe UI", 10, "bold"),
+                bg=card_bg,
+                fg=t["text_sub"],
+                font=("Segoe UI", 9, "bold"),
             ).pack(anchor="e")
 
-            # Make whole card clickable
-            self._bind_card_click(card, eng["id"])
+            mode_box = tk.Frame(bot_row, bg=card_bg)
+            mode_box.pack(side="left", padx=(14, 0))
+            tk.Label(mode_box, text="LIMIT", bg=card_bg, fg=t["text_muted"], font=("Segoe UI", 7, "bold")).pack(anchor="w")
+            tk.Label(
+                mode_box,
+                text=format_search_summary(eng),
+                bg=card_bg,
+                fg=t["accent_secondary"],
+                font=("Segoe UI", 8, "bold"),
+            ).pack(anchor="w")
 
-    def _bind_card_click(self, widget, engine_id: str):
-        widget.bind("<Button-1>", lambda _e, eid=engine_id: self._select_and_activate_engine(eid))
-        for child in widget.winfo_children():
-            self._bind_card_click(child, engine_id)
+            self._bind_card_interactions(card, eng["id"], is_selected, border_col)
+
+    def _bind_card_interactions(self, card: tk.Frame, engine_id: str, is_selected: bool, base_border: str):
+        hover_border = self.t["accent"] if is_selected else self.t["border_strong"]
+
+        def _enter(_e):
+            if card.winfo_exists():
+                card.config(highlightbackground=hover_border)
+
+        def _leave(_e):
+            if card.winfo_exists():
+                card.config(highlightbackground=base_border)
+
+        def _bind_rec(widget):
+            widget.bind("<Button-1>", lambda _e, eid=engine_id: self._select_and_activate_engine(eid))
+            widget.bind("<Enter>", _enter)
+            widget.bind("<Leave>", _leave)
+            for child in widget.winfo_children():
+                _bind_rec(child)
+
+        _bind_rec(card)
 
     def _select_and_activate_engine(self, engine_id: str):
         self.selected_engine_id = engine_id
@@ -650,9 +1129,47 @@ class EngineStudioApp:
         asyncio.run_coroutine_threadsafe(self._activate_and_broadcast(engine_id), self.loop)
 
     # ---------------------------------------------------------
-    # Right Pane: Full En Croissant-Style Settings Inspector
+    # Right Pane: Modern Settings Inspector
     # ---------------------------------------------------------
+    def _styled_entry(self, parent, textvariable, width=None, fg=None, font=("Segoe UI", 9)):
+        t = self.t
+        kwargs: Dict[str, Any] = dict(
+            textvariable=textvariable,
+            bg=t["bg_input"],
+            fg=fg or t["text_main"],
+            insertbackground=t["text_main"],
+            relief="flat",
+            highlightbackground=t["border_subtle"],
+            highlightcolor=t["accent"],
+            highlightthickness=1,
+            font=font,
+        )
+        if width is not None:
+            kwargs["width"] = width
+        return tk.Entry(parent, **kwargs)
+
+    def _styled_spinbox(self, parent, from_, to, textvariable, font=("Segoe UI", 9)):
+        t = self.t
+        return tk.Spinbox(
+            parent,
+            from_=from_,
+            to=to,
+            textvariable=textvariable,
+            bg=t["bg_input"],
+            fg=t["text_main"],
+            insertbackground=t["text_main"],
+            buttonbackground=t["bg_card_hover"],
+            activebackground=t["accent"],
+            relief="flat",
+            highlightbackground=t["border_subtle"],
+            highlightcolor=t["accent"],
+            highlightthickness=1,
+            font=font,
+        )
+
     def _render_inspector(self):
+        t = self.t
+        is_light = self.theme_key == "pearl"
         for w in self.insp_inner.winfo_children():
             w.destroy()
         self.inspector_vars.clear()
@@ -660,64 +1177,132 @@ class EngineStudioApp:
 
         eng = self.config.get_engine(self.selected_engine_id)
         if not eng:
+            empty = tk.Frame(self.insp_inner, bg=t["bg_panel"])
+            empty.pack(fill="both", expand=True, pady=70)
+            tk.Label(empty, text="⚙", bg=t["bg_panel"], fg=t["text_muted"], font=("Segoe UI", 28)).pack(pady=(0, 8))
             tk.Label(
-                self.insp_inner,
-                text="เลือกเอนจินทางด้านซ้ายเพื่อปรับแต่งค่า (Personality, ELO, Threads, Hash)",
-                bg=BG_PANEL,
-                fg=TEXT_SUB,
-                font=("Segoe UI", 10),
-                wraplength=420,
-            ).pack(pady=60)
+                empty,
+                text="เลือกเอนจินทางด้านซ้าย",
+                bg=t["bg_panel"],
+                fg=t["text_main"],
+                font=("Segoe UI", 12, "bold"),
+            ).pack()
+            tk.Label(
+                empty,
+                text="เพื่อปรับแต่ง Personality, ELO, Search Limit, Threads และ Hash",
+                bg=t["bg_panel"],
+                fg=t["text_sub"],
+                font=("Segoe UI", 9),
+                wraplength=360,
+            ).pack(pady=(4, 0))
             return
 
         is_active = eng["id"] == self.config.data.get("active_engine_id")
 
-        # Top Action Bar for Selected Engine
-        action_bar = tk.Frame(self.insp_inner, bg=BG_PANEL)
-        action_bar.pack(fill="x", pady=(0, 4))
+        # Hero Summary Card for Selected Engine
+        hero = tk.Frame(
+            self.insp_inner,
+            bg=t["bg_card"],
+            highlightbackground=t["accent"] if is_active else t["border_subtle"],
+            highlightthickness=1,
+            padx=14,
+            pady=12,
+        )
+        hero.pack(fill="x", pady=(0, 4))
+
+        hero_top = tk.Frame(hero, bg=t["bg_card"])
+        hero_top.pack(fill="x")
+
+        sym, fg_col, bg_col = get_engine_badge_style(eng["name"], is_light=is_light)
+        tk.Label(
+            hero_top,
+            text=sym,
+            bg=bg_col,
+            fg=fg_col,
+            font=("Segoe UI", 16, "bold"),
+            width=3,
+            pady=4,
+        ).pack(side="left", padx=(0, 12))
+
+        hero_info = tk.Frame(hero_top, bg=t["bg_card"])
+        hero_info.pack(side="left", fill="x", expand=True)
+        tk.Label(
+            hero_info,
+            text=eng["name"],
+            bg=t["bg_card"],
+            fg=t["text_main"],
+            font=("Segoe UI", 13, "bold"),
+            anchor="w",
+        ).pack(fill="x")
+        tk.Label(
+            hero_info,
+            text=os.path.basename(eng["path"]),
+            bg=t["bg_card"],
+            fg=t["text_muted"],
+            font=("Consolas", 8),
+            anchor="w",
+        ).pack(fill="x")
+
+        hero_actions = tk.Frame(hero, bg=t["bg_card"])
+        hero_actions.pack(fill="x", pady=(10, 0))
 
         if is_active:
             tk.Label(
-                action_bar,
+                hero_actions,
                 text="● กำลังใช้งานกับ Chess.com",
-                bg="#133829",
-                fg="#38d9a9",
-                font=("Segoe UI", 9, "bold"),
+                bg=t["accent_soft"],
+                fg=t["accent_soft_fg"],
+                font=("Segoe UI", 8, "bold"),
                 padx=10,
                 pady=4,
             ).pack(side="left")
         else:
             self._make_btn(
-                action_bar,
+                hero_actions,
                 text="⚡ ใช้เอนจินนี้",
                 command=lambda eid=eng["id"]: self._select_and_activate_engine(eid),
-                bg=ACCENT_BLUE,
-                fg="#ffffff",
-                hover_bg=ACCENT_BLUE_HOVER,
+                bg=t["accent"],
+                fg=t["accent_fg"],
+                hover_bg=t["accent_hover"],
                 padx=12,
                 pady=4,
+                font=("Segoe UI", 8, "bold"),
             ).pack(side="left")
 
         self._make_btn(
-            action_bar,
+            hero_actions,
             text="ลบเอนจิน",
             command=lambda e=eng: self._remove_engine(e),
-            bg=BG_CARD,
-            fg=DANGER,
-            hover_bg="#2b1618",
+            bg=t["danger_soft"],
+            fg=t["danger"],
+            hover_bg=t["danger_soft"],
             padx=10,
             pady=4,
             font=("Segoe UI", 8, "bold"),
         ).pack(side="right")
 
         self._make_btn(
-            action_bar,
+            hero_actions,
             text="↺ คืนค่าเริ่มต้น",
             command=self._reset_selected_defaults,
-            bg=BG_CARD,
-            fg=TEXT_SUB,
-            hover_bg=BG_CARD_HOVER,
-            padx=10,
+            bg=t["bg_panel"],
+            fg=t["text_sub"],
+            hover_bg=t["bg_card_hover"],
+            border_color=t["border_subtle"],
+            padx=9,
+            pady=4,
+            font=("Segoe UI", 8, "bold"),
+        ).pack(side="right", padx=(0, 6))
+
+        self._make_btn(
+            hero_actions,
+            text="↻ สแกน UCI",
+            command=self._reprobe_selected_engine,
+            bg=t["bg_panel"],
+            fg=t["text_sub"],
+            hover_bg=t["bg_card_hover"],
+            border_color=t["border_subtle"],
+            padx=9,
             pady=4,
             font=("Segoe UI", 8, "bold"),
         ).pack(side="right", padx=(0, 6))
@@ -725,112 +1310,81 @@ class EngineStudioApp:
         # --- SECTION 1: General settings ---
         self._section_divider(self.insp_inner, "General settings")
 
-        gen_row1 = tk.Frame(self.insp_inner, bg=BG_PANEL)
+        gen_row1 = tk.Frame(self.insp_inner, bg=t["bg_panel"])
         gen_row1.pack(fill="x", pady=(0, 10))
 
-        name_box = tk.Frame(gen_row1, bg=BG_PANEL)
+        name_box = tk.Frame(gen_row1, bg=t["bg_panel"])
         name_box.pack(side="left", fill="x", expand=True, padx=(0, 10))
-        tk.Label(name_box, text="Name", bg=BG_PANEL, fg=TEXT_MAIN, font=("Segoe UI", 9, "bold")).pack(anchor="w", pady=(0, 3))
+        tk.Label(name_box, text="Display Name", bg=t["bg_panel"], fg=t["text_sub"], font=("Segoe UI", 8, "bold")).pack(
+            anchor="w", pady=(0, 3)
+        )
         name_var = tk.StringVar(value=eng["name"])
         self.inspector_vars["name"] = name_var
-        tk.Entry(
-            name_box,
-            textvariable=name_var,
-            bg=BG_INPUT,
-            fg=TEXT_MAIN,
-            insertbackground=TEXT_MAIN,
-            relief="flat",
-            highlightbackground=BORDER_SUBTLE,
-            highlightthickness=1,
-            font=("Segoe UI", 10),
-        ).pack(fill="x", ipady=5, ipadx=6)
+        self._styled_entry(name_box, name_var).pack(fill="x", ipady=5, ipadx=6)
 
-        ver_box = tk.Frame(gen_row1, bg=BG_PANEL)
-        ver_box.pack(side="right")
-        tk.Label(ver_box, text="Version", bg=BG_PANEL, fg=TEXT_MAIN, font=("Segoe UI", 9, "bold")).pack(anchor="w", pady=(0, 3))
+        ver_box = tk.Frame(gen_row1, bg=t["bg_panel"])
+        ver_box.pack(side="left", padx=(0, 10))
+        tk.Label(ver_box, text="Version", bg=t["bg_panel"], fg=t["text_sub"], font=("Segoe UI", 8, "bold")).pack(
+            anchor="w", pady=(0, 3)
+        )
         ver_var = tk.StringVar(value=str(eng.get("version", "?")))
         self.inspector_vars["version"] = ver_var
-        tk.Entry(
-            ver_box,
-            textvariable=ver_var,
-            width=10,
-            bg=BG_INPUT,
-            fg=TEXT_SUB,
-            insertbackground=TEXT_MAIN,
-            relief="flat",
-            highlightbackground=BORDER_SUBTLE,
-            highlightthickness=1,
-            font=("Segoe UI", 10),
-        ).pack(ipady=5, ipadx=6)
+        self._styled_entry(ver_box, ver_var, width=10, fg=t["text_sub"]).pack(ipady=5, ipadx=6)
 
-        elo_row = tk.Frame(self.insp_inner, bg=BG_PANEL)
-        elo_row.pack(fill="x", pady=(0, 4))
-        tk.Label(elo_row, text="ELO", bg=BG_PANEL, fg=TEXT_MAIN, font=("Segoe UI", 9, "bold")).pack(anchor="w", pady=(0, 3))
+        elo_box = tk.Frame(gen_row1, bg=t["bg_panel"])
+        elo_box.pack(side="right")
+        tk.Label(elo_box, text="ELO", bg=t["bg_panel"], fg=t["text_sub"], font=("Segoe UI", 8, "bold")).pack(
+            anchor="w", pady=(0, 3)
+        )
         elo_var = tk.IntVar(value=int(eng.get("elo", 3000)))
         self.inspector_vars["elo"] = elo_var
-        tk.Spinbox(
-            elo_row,
-            from_=100,
-            to=4500,
-            textvariable=elo_var,
-            bg=BG_INPUT,
-            fg=TEXT_MAIN,
-            buttonbackground=BG_CARD_HOVER,
-            relief="flat",
-            highlightbackground=BORDER_SUBTLE,
-            highlightthickness=1,
-            font=("Segoe UI", 10),
-        ).pack(fill="x", ipady=4, ipadx=6)
+        self._styled_spinbox(elo_box, 100, 4500, elo_var).pack(ipady=4, ipadx=6)
 
         # --- SECTION 2: Search settings ---
         self._section_divider(self.insp_inner, "Search settings")
 
-        search_cfg_row = tk.Frame(self.insp_inner, bg=BG_PANEL)
+        search_cfg_row = tk.Frame(self.insp_inner, bg=t["bg_panel"])
         search_cfg_row.pack(fill="x", pady=(0, 4))
         search_cfg_row.columnconfigure(0, weight=1, uniform="srow")
         search_cfg_row.columnconfigure(1, weight=1, uniform="srow")
 
+        mode_cell = tk.Frame(search_cfg_row, bg=t["bg_panel"])
+        mode_cell.grid(row=0, column=0, sticky="ew", padx=(0, 8))
+        tk.Label(mode_cell, text="Mode", bg=t["bg_panel"], fg=t["text_sub"], font=("Segoe UI", 8, "bold")).pack(
+            anchor="w", pady=(0, 3)
+        )
         mode_var = tk.StringVar(value=eng.get("search_mode", "Depth"))
         self.inspector_vars["search_mode"] = mode_var
-        mode_combo = ttk.Combobox(
-            search_cfg_row,
+        ttk.Combobox(
+            mode_cell,
             textvariable=mode_var,
             values=["Depth", "Time", "Nodes"],
             state="readonly",
-            style="Dark.TCombobox",
-            font=("Segoe UI", 10),
-        )
-        mode_combo.grid(row=0, column=0, sticky="ew", padx=(0, 8), ipady=3)
+            style="Studio.TCombobox",
+            font=("Segoe UI", 9),
+        ).pack(fill="x")
 
+        val_cell = tk.Frame(search_cfg_row, bg=t["bg_panel"])
+        val_cell.grid(row=0, column=1, sticky="ew", padx=(8, 0))
+        tk.Label(val_cell, text="Value (Depth / Sec / Nodes)", bg=t["bg_panel"], fg=t["text_sub"], font=("Segoe UI", 8, "bold")).pack(
+            anchor="w", pady=(0, 3)
+        )
         sval_var = tk.IntVar(value=int(eng.get("search_value", 16)))
         self.inspector_vars["search_value"] = sval_var
-        tk.Spinbox(
-            search_cfg_row,
-            from_=1,
-            to=10000000,
-            textvariable=sval_var,
-            bg=BG_INPUT,
-            fg=TEXT_MAIN,
-            buttonbackground=BG_CARD_HOVER,
-            relief="flat",
-            highlightbackground=BORDER_SUBTLE,
-            highlightthickness=1,
-            font=("Segoe UI", 10),
-        ).grid(row=0, column=1, sticky="ew", padx=(8, 0), ipady=4, ipadx=6)
+        self._styled_spinbox(val_cell, 1, 10000000, sval_var).pack(fill="x", ipady=4, ipadx=6)
 
         # --- SECTION 3: Advanced settings (Dynamic UCI Options) ---
-        self._section_divider(self.insp_inner, "Advanced settings")
-
         uci_opts = eng.get("uci_options", [])
         opt_vals = eng.get("option_values", {})
 
         if not uci_opts:
-            # Fallback basic options if engine hasn't been probed yet
             uci_opts = [
                 {"name": "Hash", "type": "spin", "default": 128, "min": 1, "max": 4096},
                 {"name": "Threads", "type": "spin", "default": 2, "min": 1, "max": 32},
                 {"name": "MultiPV", "type": "spin", "default": 2, "min": 1, "max": 5},
             ]
+
+        self._section_divider(self.insp_inner, "Advanced UCI options", f"{len(uci_opts)} options")
 
         spin_opts = [o for o in uci_opts if o["type"] == "spin"]
         combo_opts = [o for o in uci_opts if o["type"] == "combo"]
@@ -838,9 +1392,9 @@ class EngineStudioApp:
         check_opts = [o for o in uci_opts if o["type"] == "check"]
         button_opts = [o for o in uci_opts if o["type"] == "button"]
 
-        # 3A. 2-Column Spinbox Grid (Hash, Threads, MultiPV, UCI_Elo, nnueEvalPercentage, etc.)
+        # 3A. 2-Column Spinbox Grid
         if spin_opts:
-            spin_grid = tk.Frame(self.insp_inner, bg=BG_PANEL)
+            spin_grid = tk.Frame(self.insp_inner, bg=t["bg_panel"])
             spin_grid.pack(fill="x", pady=(0, 6))
             spin_grid.columnconfigure(0, weight=1, uniform="sp")
             spin_grid.columnconfigure(1, weight=1, uniform="sp")
@@ -848,33 +1402,26 @@ class EngineStudioApp:
             for idx, opt in enumerate(spin_opts):
                 r = idx // 2
                 c = idx % 2
-                cell = tk.Frame(spin_grid, bg=BG_PANEL)
+                cell = tk.Frame(spin_grid, bg=t["bg_panel"])
                 cell.grid(row=r, column=c, sticky="ew", padx=(0 if c == 0 else 8, 8 if c == 0 else 0), pady=4)
 
-                tk.Label(cell, text=opt["name"], bg=BG_PANEL, fg=TEXT_MAIN, font=("Segoe UI", 9, "bold")).pack(
+                tk.Label(cell, text=opt["name"], bg=t["bg_panel"], fg=t["text_sub"], font=("Segoe UI", 8, "bold")).pack(
                     anchor="w", pady=(0, 2)
                 )
                 cur = opt_vals.get(opt["name"], opt.get("default", 0))
                 var = tk.IntVar(value=int(cur))
                 self.option_widget_vars[opt["name"]] = ("spin", var)
 
-                tk.Spinbox(
+                self._styled_spinbox(
                     cell,
-                    from_=int(opt.get("min", -100000)),
-                    to=int(opt.get("max", 100000)),
-                    textvariable=var,
-                    bg=BG_INPUT,
-                    fg=TEXT_MAIN,
-                    buttonbackground=BG_CARD_HOVER,
-                    relief="flat",
-                    highlightbackground=BORDER_SUBTLE,
-                    highlightthickness=1,
-                    font=("Segoe UI", 10),
+                    int(opt.get("min", -100000)),
+                    int(opt.get("max", 100000)),
+                    var,
                 ).pack(fill="x", ipady=4, ipadx=6)
 
         # 3B. Combo Dropdown Options
         if combo_opts:
-            combo_grid = tk.Frame(self.insp_inner, bg=BG_PANEL)
+            combo_grid = tk.Frame(self.insp_inner, bg=t["bg_panel"])
             combo_grid.pack(fill="x", pady=(0, 6))
             combo_grid.columnconfigure(0, weight=1, uniform="cb")
             combo_grid.columnconfigure(1, weight=1, uniform="cb")
@@ -882,10 +1429,10 @@ class EngineStudioApp:
             for idx, opt in enumerate(combo_opts):
                 r = idx // 2
                 c = idx % 2
-                cell = tk.Frame(combo_grid, bg=BG_PANEL)
+                cell = tk.Frame(combo_grid, bg=t["bg_panel"])
                 cell.grid(row=r, column=c, sticky="ew", padx=(0 if c == 0 else 8, 8 if c == 0 else 0), pady=4)
 
-                tk.Label(cell, text=opt["name"], bg=BG_PANEL, fg=TEXT_MAIN, font=("Segoe UI", 9, "bold")).pack(
+                tk.Label(cell, text=opt["name"], bg=t["bg_panel"], fg=t["text_sub"], font=("Segoe UI", 8, "bold")).pack(
                     anchor="w", pady=(0, 2)
                 )
                 cur = str(opt_vals.get(opt["name"], opt.get("default", "")))
@@ -897,71 +1444,71 @@ class EngineStudioApp:
                     textvariable=var,
                     values=opt.get("vars", [cur]),
                     state="readonly",
-                    style="Dark.TCombobox",
+                    style="Studio.TCombobox",
                     font=("Segoe UI", 9),
-                ).pack(fill="x", ipady=3)
+                ).pack(fill="x")
 
-        # 3C. String / File Options (PersonalityFile, WeightsFile, EvalFile, NNUE, BookFile, etc.)
+        # 3C. String / File Options
         for opt in string_opts:
-            row = tk.Frame(self.insp_inner, bg=BG_PANEL)
+            row = tk.Frame(self.insp_inner, bg=t["bg_panel"])
             row.pack(fill="x", pady=5)
 
-            tk.Label(row, text=opt["name"], bg=BG_PANEL, fg=TEXT_MAIN, font=("Segoe UI", 9, "bold")).pack(
+            tk.Label(row, text=opt["name"], bg=t["bg_panel"], fg=t["text_sub"], font=("Segoe UI", 8, "bold")).pack(
                 anchor="w", pady=(0, 2)
             )
-            input_line = tk.Frame(row, bg=BG_PANEL)
+            input_line = tk.Frame(row, bg=t["bg_panel"])
             input_line.pack(fill="x")
 
             cur = str(opt_vals.get(opt["name"], opt.get("default", "")))
             var = tk.StringVar(value=cur)
             self.option_widget_vars[opt["name"]] = ("string", var)
 
-            tk.Entry(
-                input_line,
-                textvariable=var,
-                bg=BG_INPUT,
-                fg=TEXT_MAIN,
-                insertbackground=TEXT_MAIN,
-                relief="flat",
-                highlightbackground=BORDER_SUBTLE,
-                highlightthickness=1,
-                font=("Segoe UI", 9),
-            ).pack(side="left", fill="x", expand=True, ipady=5, ipadx=6)
+            self._styled_entry(input_line, var, font=("Consolas", 9)).pack(
+                side="left", fill="x", expand=True, ipady=5, ipadx=6
+            )
 
-            # Show Browse & Clear buttons for file/path options (PersonalityFile, WeightsFile, etc.)
             low_opt = opt["name"].lower()
             is_path_opt = any(k in low_opt for k in ("file", "path", "weights", "book", "syzygy", "nnue", "eval"))
             if is_path_opt:
                 self._make_btn(
                     input_line,
-                    text="...",
+                    text="…",
                     command=lambda v=var, oname=opt["name"]: self._browse_option_file(v, oname),
-                    bg=BG_CARD_HOVER,
-                    fg=TEXT_MAIN,
-                    hover_bg=ACCENT_BLUE,
+                    bg=t["bg_card"],
+                    fg=t["text_main"],
+                    hover_bg=t["accent"],
+                    border_color=t["border_subtle"],
                     padx=9,
                     pady=4,
                     font=("Segoe UI", 9, "bold"),
-                ).pack(side="left", padx=(4, 0))
+                ).pack(side="left", padx=(5, 0))
 
             self._make_btn(
                 input_line,
                 text="×",
                 command=lambda v=var: v.set(""),
-                bg=BG_CARD_HOVER,
-                fg=TEXT_SUB,
-                hover_bg="#2b1618",
+                bg=t["bg_card"],
+                fg=t["text_sub"],
+                hover_bg=t["danger_soft"],
+                border_color=t["border_subtle"],
                 padx=8,
                 pady=4,
                 font=("Segoe UI", 9, "bold"),
             ).pack(side="left", padx=(4, 0))
 
-        # 3D. 2-Column Checkboxes (PrintPv, UCI_LimitStrength, Taunting, Ponder, UseBook, etc.)
+        # 3D. 2-Column Checkboxes
         if check_opts:
-            chk_grid = tk.Frame(self.insp_inner, bg=BG_PANEL)
-            chk_grid.pack(fill="x", pady=(10, 6))
-            chk_grid.columnconfigure(0, weight=1, uniform="ck")
-            chk_grid.columnconfigure(1, weight=1, uniform="ck")
+            chk_card = tk.Frame(
+                self.insp_inner,
+                bg=t["bg_card"],
+                highlightbackground=t["border_subtle"],
+                highlightthickness=1,
+                padx=10,
+                pady=8,
+            )
+            chk_card.pack(fill="x", pady=(10, 6))
+            chk_card.columnconfigure(0, weight=1, uniform="ck")
+            chk_card.columnconfigure(1, weight=1, uniform="ck")
 
             for idx, opt in enumerate(check_opts):
                 r = idx // 2
@@ -971,23 +1518,23 @@ class EngineStudioApp:
                 self.option_widget_vars[opt["name"]] = ("check", var)
 
                 cb = tk.Checkbutton(
-                    chk_grid,
+                    chk_card,
                     text=opt["name"],
                     variable=var,
-                    bg=BG_PANEL,
-                    fg=TEXT_MAIN,
-                    selectcolor=ACCENT_BLUE,
-                    activebackground=BG_PANEL,
-                    activeforeground=TEXT_MAIN,
+                    bg=t["bg_card"],
+                    fg=t["text_main"],
+                    selectcolor=t["bg_input"],
+                    activebackground=t["bg_card"],
+                    activeforeground=t["text_main"],
                     font=("Segoe UI", 9),
                     anchor="w",
                     cursor="hand2",
                 )
-                cb.grid(row=r, column=c, sticky="w", pady=3, padx=(0 if c == 0 else 8, 0))
+                cb.grid(row=r, column=c, sticky="w", pady=2, padx=(0 if c == 0 else 8, 0))
 
-        # 3E. UCI Action Buttons (e.g. Clear Hash)
+        # 3E. UCI Action Buttons
         if button_opts:
-            btn_row = tk.Frame(self.insp_inner, bg=BG_PANEL)
+            btn_row = tk.Frame(self.insp_inner, bg=t["bg_panel"])
             btn_row.pack(fill="x", pady=(6, 6))
             for opt in button_opts:
                 self._make_btn(
@@ -996,29 +1543,31 @@ class EngineStudioApp:
                     command=lambda bname=opt["name"]: asyncio.run_coroutine_threadsafe(
                         self.engine_mgr.trigger_uci_button(bname), self.loop
                     ),
-                    bg=BG_CARD,
-                    fg=TEXT_SUB,
-                    hover_bg=BG_CARD_HOVER,
-                    padx=10,
-                    pady=4,
+                    bg=t["bg_card"],
+                    fg=t["text_sub"],
+                    hover_bg=t["bg_card_hover"],
+                    border_color=t["border_subtle"],
+                    padx=11,
+                    pady=5,
                     font=("Segoe UI", 8, "bold"),
                 ).pack(side="left", padx=(0, 6))
 
         # Bottom Save & Apply Button
-        save_bar = tk.Frame(self.insp_inner, bg=BG_PANEL)
-        save_bar.pack(fill="x", pady=(16, 8))
+        save_bar = tk.Frame(self.insp_inner, bg=t["bg_panel"])
+        save_bar.pack(fill="x", pady=(18, 10))
 
-        self._make_btn(
+        self.save_btn = self._make_btn(
             save_bar,
-            text="✓ บันทึกและใช้งานการตั้งค่านี้ (Save & Apply)",
+            text="✓  บันทึกและใช้งานการตั้งค่านี้ (Save & Apply)",
             command=self._save_inspector_settings,
-            bg=ACCENT_BLUE,
-            fg="#ffffff",
-            hover_bg=ACCENT_BLUE_HOVER,
+            bg=t["accent"],
+            fg=t["accent_fg"],
+            hover_bg=t["accent_hover"],
             padx=16,
-            pady=8,
+            pady=9,
             font=("Segoe UI", 10, "bold"),
-        ).pack(fill="x")
+        )
+        self.save_btn.pack(fill="x")
 
     def _browse_option_file(self, target_var: tk.StringVar, opt_name: str):
         eng = self.config.get_engine(self.selected_engine_id)
@@ -1026,7 +1575,11 @@ class EngineStudioApp:
         chosen = filedialog.askopenfilename(
             title=f"เลือกไฟล์สำหรับ {opt_name}",
             initialdir=init_dir,
-            filetypes=[("All Files", "*.*"), ("Text / Personality (*.txt)", "*.txt"), ("Weights / NNUE", "*.pb;*.pb.gz;*.nnue")],
+            filetypes=[
+                ("All Files", "*.*"),
+                ("Text / Personality (*.txt)", "*.txt"),
+                ("Weights / NNUE", "*.pb;*.pb.gz;*.nnue"),
+            ],
         )
         if chosen:
             target_var.set(chosen)
@@ -1054,7 +1607,6 @@ class EngineStudioApp:
                 else:
                     ov[opt_name] = str(var.get())
 
-            # Sync global settings if this is the active engine
             if eng["id"] == self.config.data.get("active_engine_id"):
                 if "MultiPV" in ov:
                     self.config.data["settings"]["multipv"] = int(ov["MultiPV"])
@@ -1064,9 +1616,31 @@ class EngineStudioApp:
             self.config.save()
             self._render_engine_grid()
             self.log(f"Saved settings for {eng['name']}")
+            self._flash_save_feedback(eng["name"])
             asyncio.run_coroutine_threadsafe(self._apply_and_broadcast(), self.loop)
         except Exception as e:
             messagebox.showerror("ค่าไม่ถูกต้อง", f"กรุณาตรวจสอบตัวเลขที่กรอก:\n{e}")
+
+    def _flash_save_feedback(self, eng_name: str):
+        t = self.t
+        if hasattr(self, "live_lbl") and self.live_lbl.winfo_exists():
+            self.live_lbl.config(
+                text=f"✓ บันทึกและใช้งานค่าของ {eng_name} เรียบร้อยแล้ว",
+                fg=t["accent_soft_fg"],
+            )
+        if hasattr(self, "save_btn") and self.save_btn.winfo_exists():
+            self.save_btn.config(text="✓  บันทึกแล้ว!")
+            if self._save_flash_job:
+                try:
+                    self.root.after_cancel(self._save_flash_job)
+                except Exception:
+                    pass
+            self._save_flash_job = self.root.after(1500, self._restore_save_btn)
+
+    def _restore_save_btn(self):
+        self._save_flash_job = None
+        if hasattr(self, "save_btn") and self.save_btn.winfo_exists():
+            self.save_btn.config(text="✓  บันทึกและใช้งานการตั้งค่านี้ (Save & Apply)")
 
     def _reset_selected_defaults(self):
         eng = self.config.get_engine(self.selected_engine_id)
@@ -1094,7 +1668,10 @@ class EngineStudioApp:
             self.config.save()
             self._render_engine_grid()
             self._render_inspector()
-            messagebox.showinfo("สำเร็จ", f"อัปเดตตัวเลือก UCI ของ {eng['name']} เรียบร้อยแล้ว ({len(info['uci_options'])} ตัวเลือก)")
+            messagebox.showinfo(
+                "สำเร็จ",
+                f"อัปเดตตัวเลือก UCI ของ {eng['name']} เรียบร้อยแล้ว ({len(info['uci_options'])} ตัวเลือก)",
+            )
 
     # ---------------------------------------------------------
     # Add / Scan / Remove Engines
@@ -1188,10 +1765,15 @@ class EngineStudioApp:
                 f"$s.IconLocation='shell32.dll,22';"
                 f"$s.Save()"
             )
-            subprocess.run(["powershell", "-NoProfile", "-Command", ps_cmd], check=True, creationflags=subprocess.CREATE_NO_WINDOW)
+            subprocess.run(
+                ["powershell", "-NoProfile", "-Command", ps_cmd],
+                check=True,
+                creationflags=subprocess.CREATE_NO_WINDOW,
+            )
             messagebox.showinfo(
                 "สร้างไอคอนสำเร็จ",
-                f"สร้างทางลัด 'Chess Engine Studio' บนหน้าจอ Desktop เรียบร้อยแล้ว!\n\nครั้งต่อไปดับเบิลคลิกที่ไอคอนบนหน้าจอเพื่อเปิดโปรแกรมได้ทันทีโดยไม่ต้องเข้า Terminal",
+                "สร้างทางลัด 'Chess Engine Studio' บนหน้าจอ Desktop เรียบร้อยแล้ว!\n\n"
+                "ครั้งต่อไปดับเบิลคลิกที่ไอคอนบนหน้าจอเพื่อเปิดโปรแกรมได้ทันทีโดยไม่ต้องเข้า Terminal",
             )
         except Exception as e:
             messagebox.showerror("สร้างทางลัดไม่สำเร็จ", str(e))
@@ -1199,10 +1781,11 @@ class EngineStudioApp:
     def _show_help_dialog(self):
         messagebox.showinfo(
             "วิธีใช้งาน Chess Engine Studio",
-            "1. กดปุ่ม '+' ด้านบนซ้ายเพื่อเลือกไฟล์เอนจิน (.exe) เช่น Stockfish, Maia (Lc0), RubiChess หรือ Rodent\n"
+            "1. กดปุ่ม '+ เพิ่มเอนจิน' ด้านบนซ้ายเพื่อเลือกไฟล์เอนจิน (.exe) เช่น Stockfish, Maia (Lc0), RubiChess หรือ Rodent\n"
             "2. โปรแกรมจะดึงค่าการตั้งค่าทั้งหมดของเอนจินนั้นมาแสดงด้านขวามือทันที (เช่น PersonalityFile, UCI_Elo, Nodes, Threads, Hash)\n"
             "3. ปรับแต่งค่าที่ต้องการแล้วกด 'บันทึกและใช้งานการตั้งค่านี้'\n"
-            "4. กดปุ่ม 'สร้างไอคอนหน้าจอ' ด้านบนขวา เพื่อเปิดโปรแกรมได้ในคลิกเดียวโดยไม่ต้องเปิด Terminal",
+            "4. เปลี่ยนธีมโปรแกรมและส่วนขยายได้จากตัวเลือก 'ธีม' มุมขวาบน (Obsidian Emerald / Midnight Sapphire / Classic Walnut / Pearl Light)\n"
+            "5. กดปุ่ม 'ไอคอนหน้าจอ' เพื่อเปิดโปรแกรมได้ในคลิกเดียวโดยไม่ต้องเปิด Terminal",
         )
 
     def _refresh_all_safe(self):
@@ -1213,49 +1796,72 @@ class EngineStudioApp:
         if hasattr(self, "root"):
             self.root.after(0, self._render_inspector)
 
+    def _apply_client_count_ui(self, n: int):
+        t = self.t
+        if not hasattr(self, "status_pill") or not self.status_pill.winfo_exists():
+            return
+        if n > 0:
+            self.status_pill.config(
+                text=f"● เชื่อมต่อเบราว์เซอร์แล้ว ({n})",
+                bg=t["accent_soft"],
+                fg=t["accent_soft_fg"],
+                highlightbackground=t["accent"],
+            )
+        else:
+            self.status_pill.config(
+                text="● รอการเชื่อมต่อเบราว์เซอร์",
+                bg=t["bg_card"],
+                fg=t["text_sub"],
+                highlightbackground=t["border_subtle"],
+            )
+
     def _update_client_count(self):
-        def _upd():
-            n = len(self.clients)
-            if n > 0:
-                self.status_pill.config(
-                    text=f"● เชื่อมต่อเบราว์เซอร์แล้ว ({n})",
-                    bg="#133829",
-                    fg="#38d9a9",
-                )
-            else:
-                self.status_pill.config(
-                    text="● รอการเชื่อมต่อเบราว์เซอร์",
-                    bg=BG_CARD,
-                    fg=TEXT_SUB,
-                )
         if hasattr(self, "root"):
-            self.root.after(0, _upd)
+            self.root.after(0, lambda: self._apply_client_count_ui(len(self.clients)))
 
     def _update_status_line(self, move: str, score: str, depth: int):
+        self.last_analysis_info = (move, score, depth)
         if hasattr(self, "root"):
             self.root.after(
                 0,
-                lambda: self.live_lbl.config(
-                    text=f"ตาเดินแนะนำ: {move}   |   คะแนน: {score}   |   Depth {depth}"
+                lambda: self.live_lbl.winfo_exists()
+                and self.live_lbl.config(
+                    text=f"ตาเดินแนะนำ: {move}   ·   คะแนน: {score}   ·   Depth {depth}",
+                    fg=self.t["accent_soft_fg"],
                 ),
             )
 
     def _toggle_log(self):
         if self.log_visible:
             self.log_frame.pack_forget()
+            self.clear_log_btn.pack_forget()
             self.toggle_log_btn.config(text="ดู Log")
             self.log_visible = False
         else:
-            self.log_frame.pack(fill="x", pady=(0, 8))
+            self.log_frame.pack(fill="x")
+            self.clear_log_btn.pack(side="right", padx=(0, 6))
             self.toggle_log_btn.config(text="ซ่อน Log")
             self.log_visible = True
 
-    def log(self, msg: str):
-        def _append():
+    def _clear_log(self):
+        self.log_buffer.clear()
+        if hasattr(self, "log_text") and self.log_text.winfo_exists():
             self.log_text.config(state="normal")
-            self.log_text.insert(tk.END, msg + "\n")
-            self.log_text.see(tk.END)
+            self.log_text.delete("1.0", tk.END)
             self.log_text.config(state="disabled")
+
+    def log(self, msg: str):
+        self.log_buffer.append(msg)
+        if len(self.log_buffer) > 300:
+            self.log_buffer = self.log_buffer[-300:]
+
+        def _append():
+            if hasattr(self, "log_text") and self.log_text.winfo_exists():
+                self.log_text.config(state="normal")
+                self.log_text.insert(tk.END, msg + "\n")
+                self.log_text.see(tk.END)
+                self.log_text.config(state="disabled")
+
         if hasattr(self, "root"):
             self.root.after(0, _append)
 

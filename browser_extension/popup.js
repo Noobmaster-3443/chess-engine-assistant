@@ -1,14 +1,29 @@
 document.addEventListener("DOMContentLoaded", () => {
+  const VALID_THEMES = new Set(["obsidian", "midnight", "lichess", "pearl"]);
+
   const statusBadge = document.getElementById("statusBadge");
+  const statusText = document.getElementById("statusText");
   const toggleEnabled = document.getElementById("toggleEnabled");
   const toggleEvalBar = document.getElementById("toggleEvalBar");
   const toggleBadge = document.getElementById("toggleBadge");
   const engineSelect = document.getElementById("engineSelect");
+  const activeEloTag = document.getElementById("activeEloTag");
   const turnMode = document.getElementById("turnMode");
   const depthInput = document.getElementById("depthInput");
   const multipvInput = document.getElementById("multipvInput");
   const analyzeNowBtn = document.getElementById("analyzeNowBtn");
   const movesBox = document.getElementById("movesBox");
+  const themeButtons = Array.from(document.querySelectorAll("[data-theme-choice]"));
+
+  function applyTheme(themeKey) {
+    const key = VALID_THEMES.has(themeKey) ? themeKey : "obsidian";
+    document.documentElement.setAttribute("data-theme", key);
+    themeButtons.forEach((btn) => {
+      const isMatch = btn.getAttribute("data-theme-choice") === key;
+      btn.classList.toggle("active", isMatch);
+      btn.setAttribute("aria-pressed", String(isMatch));
+    });
+  }
 
   function withActiveTab(callback) {
     chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
@@ -16,21 +31,68 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   }
 
+  function setStatus(online, label) {
+    statusBadge.className = online ? "status online" : "status offline";
+    statusText.textContent = label;
+  }
+
+  function renderLines(lines, boardStatus) {
+    movesBox.textContent = "";
+    if (lines && lines.length > 0) {
+      lines.forEach((l, idx) => {
+        const row = document.createElement("div");
+        row.className = idx === 0 ? "move-item is-top" : "move-item";
+
+        const rankEl = document.createElement("span");
+        rankEl.className = "move-rank";
+        rankEl.textContent = `#${l.rank || idx + 1}`;
+
+        const moveEl = document.createElement("span");
+        moveEl.className = "move-san";
+        moveEl.textContent = l.move || "-";
+
+        const scoreEl = document.createElement("span");
+        scoreEl.className = "move-score";
+        scoreEl.textContent =
+          l.score_type === "mate"
+            ? `M${l.score}`
+            : `${l.score >= 0 ? "+" : ""}${(l.score / 100).toFixed(2)}`;
+
+        const depthEl = document.createElement("span");
+        depthEl.className = "move-depth";
+        depthEl.textContent = `d${l.depth ?? 0}`;
+
+        row.appendChild(rankEl);
+        row.appendChild(moveEl);
+        row.appendChild(scoreEl);
+        row.appendChild(depthEl);
+        movesBox.appendChild(row);
+      });
+    } else if (boardStatus) {
+      const note = document.createElement("div");
+      note.className = "move-empty status-note";
+      note.textContent = boardStatus;
+      movesBox.appendChild(note);
+    } else {
+      const empty = document.createElement("div");
+      empty.className = "move-empty";
+      empty.textContent = "กำลังตรวจสอบกระดาน...";
+      movesBox.appendChild(empty);
+    }
+  }
+
   function refreshStatus() {
     withActiveTab((tabId) => {
       chrome.tabs.sendMessage(tabId, { type: "GET_STATUS" }, (res) => {
         if (chrome.runtime.lastError || !res) {
-          statusBadge.textContent = "Not on Chess.com";
-          statusBadge.className = "status offline";
+          setStatus(false, "Not on Chess.com");
           return;
         }
 
         if (res.connected) {
-          statusBadge.textContent = "Connected";
-          statusBadge.className = "status online";
+          setStatus(true, "Connected");
         } else {
-          statusBadge.textContent = "Server Offline";
-          statusBadge.className = "status offline";
+          setStatus(false, "Offline");
         }
 
         toggleEnabled.checked = !!res.prefs.enabled;
@@ -39,47 +101,42 @@ document.addEventListener("DOMContentLoaded", () => {
         turnMode.value = res.prefs.turnMode || "auto";
 
         const st = res.serverState || {};
+        const resolvedTheme = res.prefs.theme || st.settings?.theme || "obsidian";
+        applyTheme(resolvedTheme);
+
         const engines = st.engines || [];
-        engineSelect.innerHTML = "";
+        engineSelect.textContent = "";
+        let activeEngine = null;
         if (engines.length === 0) {
           const opt = document.createElement("option");
           opt.value = "";
-          opt.textContent = "-- เพิ่มเอนจินใน server.py --";
+          opt.textContent = "-- เพิ่มเอนจินใน Studio --";
           engineSelect.appendChild(opt);
         } else {
           engines.forEach((e) => {
             const opt = document.createElement("option");
             opt.value = e.id;
             opt.textContent = e.name;
-            if (e.id === st.active_engine_id) opt.selected = true;
+            if (e.id === st.active_engine_id) {
+              opt.selected = true;
+              activeEngine = e;
+            }
             engineSelect.appendChild(opt);
           });
         }
+        activeEloTag.textContent = activeEngine?.elo ? `ELO ${activeEngine.elo}` : "";
 
         if (st.settings) {
           depthInput.value = st.settings.depth || 16;
           multipvInput.value = st.settings.multipv || 2;
         }
 
-        const lines = res.lines || [];
-        if (lines.length > 0) {
-          movesBox.innerHTML = lines
-            .map((l) => {
-              const sc =
-                l.score_type === "mate"
-                  ? `M${l.score}`
-                  : `${l.score >= 0 ? "+" : ""}${(l.score / 100).toFixed(2)}`;
-              return `<div class="move-item"><span>#${l.rank} <b>${l.move}</b></span><span style="color:#00e5c3;">${sc} (d${l.depth})</span></div>`;
-            })
-            .join("");
-        } else if (res.boardStatus) {
-          movesBox.innerHTML = `<div style="color:#38bdf8;">${res.boardStatus}</div>`;
-        }
+        renderLines(res.lines || [], res.boardStatus);
       });
     });
   }
 
-  function sendPrefs() {
+  function sendPrefs(extra = {}) {
     withActiveTab((tabId) => {
       chrome.tabs.sendMessage(tabId, {
         type: "UPDATE_PREFS",
@@ -87,21 +144,43 @@ document.addEventListener("DOMContentLoaded", () => {
           enabled: toggleEnabled.checked,
           showEvalBar: toggleEvalBar.checked,
           showBadge: toggleBadge.checked,
-          turnMode: turnMode.value
+          turnMode: turnMode.value,
+          ...extra
         }
       });
     });
   }
 
-  toggleEnabled.addEventListener("change", sendPrefs);
-  toggleEvalBar.addEventListener("change", sendPrefs);
-  toggleBadge.addEventListener("change", sendPrefs);
-  turnMode.addEventListener("change", sendPrefs);
+  toggleEnabled.addEventListener("change", () => sendPrefs());
+  toggleEvalBar.addEventListener("change", () => sendPrefs());
+  toggleBadge.addEventListener("change", () => sendPrefs());
+  turnMode.addEventListener("change", () => sendPrefs());
+
+  themeButtons.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const themeKey = btn.getAttribute("data-theme-choice");
+      if (!VALID_THEMES.has(themeKey)) return;
+      applyTheme(themeKey);
+      chrome.storage.local.set({ theme: themeKey });
+      sendPrefs({ theme: themeKey });
+      withActiveTab((tabId) => {
+        chrome.tabs.sendMessage(tabId, {
+          type: "SEND_SERVER",
+          payload: { type: "update_settings", theme: themeKey }
+        });
+      });
+    });
+  });
 
   analyzeNowBtn.addEventListener("click", () => {
+    const labelSpan = analyzeNowBtn.querySelector("span:last-child");
+    if (labelSpan) labelSpan.textContent = "กำลังวิเคราะห์...";
     withActiveTab((tabId) => {
       chrome.tabs.sendMessage(tabId, { type: "FORCE_ANALYZE" }, () => {
-        setTimeout(refreshStatus, 600);
+        setTimeout(() => {
+          if (labelSpan) labelSpan.textContent = "วิเคราะห์กระดานตอนนี้";
+          refreshStatus();
+        }, 550);
       });
     });
   });
@@ -109,28 +188,40 @@ document.addEventListener("DOMContentLoaded", () => {
   engineSelect.addEventListener("change", () => {
     if (!engineSelect.value) return;
     withActiveTab((tabId) => {
-      chrome.tabs.sendMessage(tabId, {
-        type: "SEND_SERVER",
-        payload: { type: "select_engine", engine_id: engineSelect.value }
-      }, () => setTimeout(refreshStatus, 600));
+      chrome.tabs.sendMessage(
+        tabId,
+        {
+          type: "SEND_SERVER",
+          payload: { type: "select_engine", engine_id: engineSelect.value }
+        },
+        () => setTimeout(refreshStatus, 600)
+      );
     });
   });
 
   function sendSettings() {
     withActiveTab((tabId) => {
-      chrome.tabs.sendMessage(tabId, {
-        type: "SEND_SERVER",
-        payload: {
-          type: "update_settings",
-          depth: parseInt(depthInput.value, 10) || 16,
-          multipv: Math.min(3, Math.max(1, parseInt(multipvInput.value, 10) || 2))
-        }
-      }, () => setTimeout(refreshStatus, 600));
+      chrome.tabs.sendMessage(
+        tabId,
+        {
+          type: "SEND_SERVER",
+          payload: {
+            type: "update_settings",
+            depth: Math.min(35, Math.max(1, parseInt(depthInput.value, 10) || 16)),
+            multipv: Math.min(3, Math.max(1, parseInt(multipvInput.value, 10) || 2))
+          }
+        },
+        () => setTimeout(refreshStatus, 600)
+      );
     });
   }
 
   depthInput.addEventListener("change", sendSettings);
   multipvInput.addEventListener("change", sendSettings);
 
-  refreshStatus();
+  // Immediately paint stored theme before async status arrives
+  chrome.storage.local.get(["theme"], (stored) => {
+    if (stored.theme) applyTheme(stored.theme);
+    refreshStatus();
+  });
 });
