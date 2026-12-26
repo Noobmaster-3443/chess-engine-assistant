@@ -25,6 +25,17 @@ document.addEventListener("DOMContentLoaded", () => {
   const autoMaxGames = document.getElementById("autoMaxGames");
   const autoClockText = document.getElementById("autoClockText");
   const autoGamesText = document.getElementById("autoGamesText");
+  const toggleScheduler = document.getElementById("toggleScheduler");
+  const schedStateChip = document.getElementById("schedStateChip");
+  const schedOptionsBox = document.getElementById("schedOptionsBox");
+  const schedTotal = document.getElementById("schedTotal");
+  const schedTargetWins = document.getElementById("schedTargetWins");
+  const schedTargetLosses = document.getElementById("schedTargetLosses");
+  const schedPattern = document.getElementById("schedPattern");
+  const schedWinEngine = document.getElementById("schedWinEngine");
+  const schedLoseEngine = document.getElementById("schedLoseEngine");
+  const schedProgressText = document.getElementById("schedProgressText");
+  const schedResetBtn = document.getElementById("schedResetBtn");
   let autoPollTimer = null;
   const engineSelect = document.getElementById("engineSelect");
   const activeEloTag = document.getElementById("activeEloTag");
@@ -150,6 +161,87 @@ document.addEventListener("DOMContentLoaded", () => {
         });
       });
       slotsGrid.appendChild(btn);
+    });
+  }
+
+  function populateEngineOptions(selectEl, engines, selectedId, emptyLabel) {
+    if (!selectEl) return;
+    selectEl.textContent = "";
+    const emptyOpt = document.createElement("option");
+    emptyOpt.value = "";
+    emptyOpt.textContent = emptyLabel;
+    selectEl.appendChild(emptyOpt);
+    engines.forEach((e) => {
+      const opt = document.createElement("option");
+      opt.value = e.id;
+      opt.textContent = e.name;
+      if (e.id === selectedId) opt.selected = true;
+      selectEl.appendChild(opt);
+    });
+  }
+
+  function renderScheduler(sched, engines) {
+    if (!toggleScheduler || !sched) return;
+    const enabled = !!sched.enabled;
+    toggleScheduler.checked = enabled;
+    if (schedOptionsBox) schedOptionsBox.classList.toggle("is-disabled", !enabled);
+    if (schedTotal && document.activeElement !== schedTotal) {
+      schedTotal.value = sched.total_games ?? 100;
+    }
+    if (schedTargetWins && document.activeElement !== schedTargetWins) {
+      schedTargetWins.value = sched.target_wins ?? 50;
+    }
+    if (schedTargetLosses && document.activeElement !== schedTargetLosses) {
+      schedTargetLosses.value = sched.target_losses ?? 50;
+    }
+    if (schedPattern && sched.pattern && document.activeElement !== schedPattern) {
+      schedPattern.value = sched.pattern;
+    }
+    if (document.activeElement !== schedWinEngine) {
+      populateEngineOptions(schedWinEngine, engines, sched.win_engine_id || "", "-- เลือก --");
+    }
+    if (document.activeElement !== schedLoseEngine) {
+      populateEngineOptions(schedLoseEngine, engines, sched.lose_engine_id || "", "-- เลือก --");
+    }
+
+    if (schedStateChip) {
+      schedStateChip.className = "auto-state-chip";
+      if (!enabled) {
+        schedStateChip.textContent = "OFF";
+      } else if (sched.complete) {
+        schedStateChip.textContent = "DONE";
+        schedStateChip.classList.add("is-on");
+      } else {
+        const tgt = String(sched.current_target || "win").toUpperCase();
+        schedStateChip.textContent = `NEXT: ${tgt}`;
+        schedStateChip.classList.add(tgt === "WIN" ? "is-on" : "is-warn");
+      }
+    }
+    if (schedProgressText) {
+      schedProgressText.textContent = `${sched.played || 0}/${sched.total_games || 0} · W:${sched.wins || 0} L:${sched.losses || 0} D:${sched.draws || 0}`;
+    }
+  }
+
+  function sendSchedulerUpdate(extra = {}) {
+    const payload = {
+      enabled: toggleScheduler ? toggleScheduler.checked : false,
+      total_games: Math.max(1, Math.min(10000, parseInt(schedTotal?.value, 10) || 100)),
+      target_wins: Math.max(0, Math.min(10000, parseInt(schedTargetWins?.value, 10) || 0)),
+      target_losses: Math.max(0, Math.min(10000, parseInt(schedTargetLosses?.value, 10) || 0)),
+      pattern: schedPattern ? schedPattern.value : "strict_alternating",
+      win_engine_id: schedWinEngine ? schedWinEngine.value : "",
+      lose_engine_id: schedLoseEngine ? schedLoseEngine.value : "",
+      ...extra
+    };
+    withActiveTab((tabId) => {
+      chrome.tabs.sendMessage(
+        tabId,
+        {
+          type: "SEND_SERVER",
+          payload: { type: "update_session_scheduler", scheduler: payload }
+        },
+        () => setTimeout(refreshStatus, 450)
+      );
     });
   }
 
@@ -280,6 +372,7 @@ document.addEventListener("DOMContentLoaded", () => {
         }
 
         renderSlots(st.keybinds || [], engines, st.active_engine_id);
+        renderScheduler(st.session_scheduler || {}, engines);
         renderLines(res.lines || [], res.boardStatus);
       });
     });
@@ -362,6 +455,24 @@ document.addEventListener("DOMContentLoaded", () => {
   if (autoNextType) autoNextType.addEventListener("change", () => sendPrefs());
   if (autoNextDelay) autoNextDelay.addEventListener("change", () => sendPrefs());
   if (autoMaxGames) autoMaxGames.addEventListener("change", () => sendPrefs());
+  if (toggleScheduler) toggleScheduler.addEventListener("change", () => sendSchedulerUpdate());
+  if (schedTotal) schedTotal.addEventListener("change", () => sendSchedulerUpdate());
+  if (schedTargetWins) schedTargetWins.addEventListener("change", () => sendSchedulerUpdate());
+  if (schedTargetLosses) schedTargetLosses.addEventListener("change", () => sendSchedulerUpdate());
+  if (schedPattern) schedPattern.addEventListener("change", () => sendSchedulerUpdate());
+  if (schedWinEngine) schedWinEngine.addEventListener("change", () => sendSchedulerUpdate());
+  if (schedLoseEngine) schedLoseEngine.addEventListener("change", () => sendSchedulerUpdate());
+  if (schedResetBtn) {
+    schedResetBtn.addEventListener("click", () => {
+      withActiveTab((tabId) => {
+        chrome.tabs.sendMessage(
+          tabId,
+          { type: "SEND_SERVER", payload: { type: "session_reset" } },
+          () => setTimeout(refreshStatus, 450)
+        );
+      });
+    });
+  }
   turnMode.addEventListener("change", () => sendPrefs());
 
   themeButtons.forEach((btn) => {

@@ -739,6 +739,58 @@
     </div>
   </section>
 
+  <section class="card" aria-label="สลับเอนจินชนะ-แพ้">
+    <div class="card-label">
+      <span>Win / Loss Scheduler</span>
+      <span id="schedStateChip" class="auto-state-chip">OFF</span>
+    </div>
+    <div class="row">
+      <label class="row-label" for="toggleScheduler">เปิดสลับเอนจิน ชนะ / แพ้</label>
+      <input class="switch" type="checkbox" role="switch" id="toggleScheduler" />
+    </div>
+    <div class="auto-options is-disabled" id="schedOptionsBox">
+      <div class="grid-3" style="margin-top:0;">
+        <div class="field-stack">
+          <label for="schedTotal">Total</label>
+          <input type="number" id="schedTotal" min="1" max="10000" value="100" />
+        </div>
+        <div class="field-stack">
+          <label for="schedTargetWins">Wins</label>
+          <input type="number" id="schedTargetWins" min="0" max="10000" value="50" />
+        </div>
+        <div class="field-stack">
+          <label for="schedTargetLosses">Losses</label>
+          <input type="number" id="schedTargetLosses" min="0" max="10000" value="50" />
+        </div>
+      </div>
+      <div class="field-stack" style="margin-top:7px;">
+        <label for="schedPattern">รูปแบบการสลับ</label>
+        <select id="schedPattern">
+          <option value="strict_alternating">Strict Alternating (W-L-W-L)</option>
+          <option value="block_shuffled">Block Shuffled (กึ่งสุ่มบล็อกละ 4)</option>
+        </select>
+      </div>
+      <div class="grid-2" style="margin-top:7px;">
+        <div class="field-stack">
+          <label for="schedWinEngine">Win Engine</label>
+          <select id="schedWinEngine">
+            <option value="">-- เลือก --</option>
+          </select>
+        </div>
+        <div class="field-stack">
+          <label for="schedLoseEngine">Lose Engine</label>
+          <select id="schedLoseEngine">
+            <option value="">-- เลือก --</option>
+          </select>
+        </div>
+      </div>
+      <div class="auto-meta-row" style="margin-top:7px;">
+        <span id="schedProgressText">0/100 · W:0 L:0 D:0</span>
+        <button type="button" id="schedResetBtn" class="slot-btn" style="padding:2px 8px; min-height:22px; font-size:10px; flex:0 0 auto;">Reset</button>
+      </div>
+    </div>
+  </section>
+
   <section class="card" aria-label="ตั้งค่าเอนจิน">
     <div class="card-label">
       <span>Engine Control</span>
