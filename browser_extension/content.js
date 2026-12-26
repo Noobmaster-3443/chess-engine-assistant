@@ -238,12 +238,13 @@
   const TIME_PROFILES = {
     bullet: {
       label: "Bullet",
-      opening: [250, 600],
-      mid: [400, 1200],
-      endgame: [200, 500],
-      deepChance: 0.05,
-      deepRange: [1200, 2200],
-      minDepthCap: 6
+      opening: [400, 950],
+      mid: [750, 2100],
+      endgame: [400, 1000],
+      deepChance: 0.10,
+      deepRange: [2000, 3600],
+      minDepthCap: 8,
+      minFloorMs: 280
     },
     blitz: {
       label: "Blitz",
@@ -693,17 +694,20 @@
     }
 
     // Clock-aware time scramble protection
+    let floorMs = profile?.minFloorMs || 140;
     if (lastBridgeClockSec !== null && Number.isFinite(lastBridgeClockSec)) {
       if (lastBridgeClockSec < 10) {
         delay = Math.min(delay, sampleBell(160, 340));
+        floorMs = 140;
       } else if (lastBridgeClockSec < 25) {
         delay = Math.min(delay * 0.45, 1150);
+        floorMs = Math.min(floorMs, 180);
       } else if (lastBridgeClockSec < 60) {
         delay *= 0.75;
       }
     }
 
-    return Math.round(Math.max(140, Math.min(maxCap, delay)));
+    return Math.round(Math.max(floorMs, Math.min(maxCap, delay)));
   }
 
   function evaluateAutoPlayCandidate(msg) {
