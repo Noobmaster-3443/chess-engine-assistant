@@ -29,12 +29,20 @@ document.addEventListener("DOMContentLoaded", () => {
   const schedStateChip = document.getElementById("schedStateChip");
   const schedOptionsBox = document.getElementById("schedOptionsBox");
   const schedTotal = document.getElementById("schedTotal");
+  const schedWinRate = document.getElementById("schedWinRate");
+  const schedPresetButtons = Array.from(document.querySelectorAll("[data-rate-preset]"));
   const schedTargetWins = document.getElementById("schedTargetWins");
   const schedTargetLosses = document.getElementById("schedTargetLosses");
   const schedPattern = document.getElementById("schedPattern");
+  const schedPreview = document.getElementById("schedPreview");
   const schedWinEngine = document.getElementById("schedWinEngine");
   const schedLoseEngine = document.getElementById("schedLoseEngine");
   const schedProgressText = document.getElementById("schedProgressText");
+  const schedTargetSummary = document.getElementById("schedTargetSummary");
+  const schedAddWinBtn = document.getElementById("schedAddWinBtn");
+  const schedAddLossBtn = document.getElementById("schedAddLossBtn");
+  const schedAddDrawBtn = document.getElementById("schedAddDrawBtn");
+  const schedShuffleBtn = document.getElementById("schedShuffleBtn");
   const schedResetBtn = document.getElementById("schedResetBtn");
   let autoPollTimer = null;
   const engineSelect = document.getElementById("engineSelect");
@@ -180,19 +188,61 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   }
 
+  function calcTargetsFromRate(total, rate) {
+    const t = Math.max(1, Math.min(10000, parseInt(total, 10) || 100));
+    const r = Math.max(0, Math.min(100, parseInt(rate, 10) || 0));
+    const wins = Math.max(0, Math.min(t, Math.floor((t * r) / 100 + 0.5)));
+    return { total: t, rate: r, wins, losses: t - wins };
+  }
+
+  function renderSchedulerPreview(upcoming) {
+    if (!schedPreview) return;
+    schedPreview.textContent = "";
+    const items = Array.isArray(upcoming) ? upcoming.slice(0, 12) : [];
+    if (items.length === 0) {
+      const empty = document.createElement("span");
+      empty.style.fontSize = "9.5px";
+      empty.style.color = "var(--text-muted)";
+      empty.textContent = "ไม่มีคิวคงเหลือ";
+      schedPreview.appendChild(empty);
+      return;
+    }
+    items.forEach((item, idx) => {
+      const chip = document.createElement("span");
+      const isWin = item === "win";
+      chip.className = `sched-chip ${isWin ? "is-w" : "is-l"}${idx === 0 ? " is-next" : ""}`;
+      chip.textContent = isWin ? "W" : "L";
+      chip.title = idx === 0 ? `ตาถัดไป: ${isWin ? "WIN" : "LOSS"}` : `คิว +${idx + 1}: ${isWin ? "WIN" : "LOSS"}`;
+      schedPreview.appendChild(chip);
+    });
+  }
+
   function renderScheduler(sched, engines) {
     if (!toggleScheduler || !sched) return;
     const enabled = !!sched.enabled;
+    const total = sched.total_games ?? 100;
+    const tw = sched.target_wins ?? 50;
+    const tl = sched.target_losses ?? 50;
+    const rate = typeof sched.win_rate === "number"
+      ? sched.win_rate
+      : total > 0 ? Math.floor((tw * 100) / total + 0.5) : 50;
+
     toggleScheduler.checked = enabled;
     if (schedOptionsBox) schedOptionsBox.classList.toggle("is-disabled", !enabled);
     if (schedTotal && document.activeElement !== schedTotal) {
-      schedTotal.value = sched.total_games ?? 100;
+      schedTotal.value = total;
     }
+    if (schedWinRate && document.activeElement !== schedWinRate) {
+      schedWinRate.value = rate;
+    }
+    schedPresetButtons.forEach((btn) => {
+      btn.classList.toggle("active", parseInt(btn.getAttribute("data-rate-preset"), 10) === rate);
+    });
     if (schedTargetWins && document.activeElement !== schedTargetWins) {
-      schedTargetWins.value = sched.target_wins ?? 50;
+      schedTargetWins.value = tw;
     }
     if (schedTargetLosses && document.activeElement !== schedTargetLosses) {
-      schedTargetLosses.value = sched.target_losses ?? 50;
+      schedTargetLosses.value = tl;
     }
     if (schedPattern && sched.pattern && document.activeElement !== schedPattern) {
       schedPattern.value = sched.pattern;
@@ -203,6 +253,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if (document.activeElement !== schedLoseEngine) {
       populateEngineOptions(schedLoseEngine, engines, sched.lose_engine_id || "", "-- เลือก --");
     }
+    renderSchedulerPreview(sched.upcoming || []);
 
     if (schedStateChip) {
       schedStateChip.className = "auto-state-chip";
@@ -218,20 +269,20 @@ document.addEventListener("DOMContentLoaded", () => {
       }
     }
     if (schedProgressText) {
-      schedProgressText.textContent = `${sched.played || 0}/${sched.total_games || 0} · W:${sched.wins || 0} L:${sched.losses || 0} D:${sched.draws || 0}`;
+      schedProgressText.textContent = `${sched.played || 0}/${total} · W:${sched.wins || 0} L:${sched.losses || 0} D:${sched.draws || 0}`;
+    }
+    if (schedTargetSummary) {
+      schedTargetSummary.textContent = `${tw}W/${tl}L (${rate}%)`;
     }
   }
 
-  function sendSchedulerUpdate(extra = {}) {
+  function sendSchedulerUpdate(patch = {}) {
     const payload = {
       enabled: toggleScheduler ? toggleScheduler.checked : false,
-      total_games: Math.max(1, Math.min(10000, parseInt(schedTotal?.value, 10) || 100)),
-      target_wins: Math.max(0, Math.min(10000, parseInt(schedTargetWins?.value, 10) || 0)),
-      target_losses: Math.max(0, Math.min(10000, parseInt(schedTargetLosses?.value, 10) || 0)),
-      pattern: schedPattern ? schedPattern.value : "strict_alternating",
+      pattern: schedPattern ? schedPattern.value : "natural_streaks",
       win_engine_id: schedWinEngine ? schedWinEngine.value : "",
       lose_engine_id: schedLoseEngine ? schedLoseEngine.value : "",
-      ...extra
+      ...patch
     };
     withActiveTab((tabId) => {
       chrome.tabs.sendMessage(
@@ -240,7 +291,17 @@ document.addEventListener("DOMContentLoaded", () => {
           type: "SEND_SERVER",
           payload: { type: "update_session_scheduler", scheduler: payload }
         },
-        () => setTimeout(refreshStatus, 450)
+        () => setTimeout(refreshStatus, 250)
+      );
+    });
+  }
+
+  function sendSchedulerCommand(payload) {
+    withActiveTab((tabId) => {
+      chrome.tabs.sendMessage(
+        tabId,
+        { type: "SEND_SERVER", payload },
+        () => setTimeout(refreshStatus, 250)
       );
     });
   }
@@ -456,23 +517,70 @@ document.addEventListener("DOMContentLoaded", () => {
   if (autoNextDelay) autoNextDelay.addEventListener("change", () => sendPrefs());
   if (autoMaxGames) autoMaxGames.addEventListener("change", () => sendPrefs());
   if (toggleScheduler) toggleScheduler.addEventListener("change", () => sendSchedulerUpdate());
-  if (schedTotal) schedTotal.addEventListener("change", () => sendSchedulerUpdate());
-  if (schedTargetWins) schedTargetWins.addEventListener("change", () => sendSchedulerUpdate());
-  if (schedTargetLosses) schedTargetLosses.addEventListener("change", () => sendSchedulerUpdate());
-  if (schedPattern) schedPattern.addEventListener("change", () => sendSchedulerUpdate());
-  if (schedWinEngine) schedWinEngine.addEventListener("change", () => sendSchedulerUpdate());
-  if (schedLoseEngine) schedLoseEngine.addEventListener("change", () => sendSchedulerUpdate());
-  if (schedResetBtn) {
-    schedResetBtn.addEventListener("click", () => {
-      withActiveTab((tabId) => {
-        chrome.tabs.sendMessage(
-          tabId,
-          { type: "SEND_SERVER", payload: { type: "session_reset" } },
-          () => setTimeout(refreshStatus, 450)
-        );
-      });
+  if (schedTotal) {
+    schedTotal.addEventListener("change", () => {
+      const calc = calcTargetsFromRate(schedTotal.value, schedWinRate?.value ?? 50);
+      schedTotal.value = calc.total;
+      if (schedTargetWins) schedTargetWins.value = calc.wins;
+      if (schedTargetLosses) schedTargetLosses.value = calc.losses;
+      sendSchedulerUpdate({ total_games: calc.total, win_rate: calc.rate });
     });
   }
+  if (schedWinRate) {
+    schedWinRate.addEventListener("change", () => {
+      const calc = calcTargetsFromRate(schedTotal?.value ?? 100, schedWinRate.value);
+      schedWinRate.value = calc.rate;
+      if (schedTargetWins) schedTargetWins.value = calc.wins;
+      if (schedTargetLosses) schedTargetLosses.value = calc.losses;
+      sendSchedulerUpdate({ total_games: calc.total, win_rate: calc.rate });
+    });
+  }
+  schedPresetButtons.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const preset = parseInt(btn.getAttribute("data-rate-preset"), 10);
+      const calc = calcTargetsFromRate(schedTotal?.value ?? 100, preset);
+      if (schedWinRate) schedWinRate.value = calc.rate;
+      if (schedTargetWins) schedTargetWins.value = calc.wins;
+      if (schedTargetLosses) schedTargetLosses.value = calc.losses;
+      sendSchedulerUpdate({ total_games: calc.total, win_rate: calc.rate });
+    });
+  });
+  if (schedTargetWins) {
+    schedTargetWins.addEventListener("change", () => {
+      const total = Math.max(1, parseInt(schedTotal?.value, 10) || 100);
+      const wins = Math.max(0, Math.min(total, parseInt(schedTargetWins.value, 10) || 0));
+      const losses = total - wins;
+      const rate = Math.floor((wins * 100) / total + 0.5);
+      schedTargetWins.value = wins;
+      if (schedTargetLosses) schedTargetLosses.value = losses;
+      if (schedWinRate) schedWinRate.value = rate;
+      sendSchedulerUpdate({ target_wins: wins });
+    });
+  }
+  if (schedTargetLosses) {
+    schedTargetLosses.addEventListener("change", () => {
+      const total = Math.max(1, parseInt(schedTotal?.value, 10) || 100);
+      const losses = Math.max(0, Math.min(total, parseInt(schedTargetLosses.value, 10) || 0));
+      const wins = total - losses;
+      const rate = Math.floor((wins * 100) / total + 0.5);
+      schedTargetLosses.value = losses;
+      if (schedTargetWins) schedTargetWins.value = wins;
+      if (schedWinRate) schedWinRate.value = rate;
+      sendSchedulerUpdate({ target_losses: losses });
+    });
+  }
+  if (schedPattern) {
+    schedPattern.addEventListener("change", () => {
+      sendSchedulerUpdate({ pattern: schedPattern.value, shuffle: true });
+    });
+  }
+  if (schedWinEngine) schedWinEngine.addEventListener("change", () => sendSchedulerUpdate());
+  if (schedLoseEngine) schedLoseEngine.addEventListener("change", () => sendSchedulerUpdate());
+  if (schedAddWinBtn) schedAddWinBtn.addEventListener("click", () => sendSchedulerCommand({ type: "session_record_result", result: "win" }));
+  if (schedAddLossBtn) schedAddLossBtn.addEventListener("click", () => sendSchedulerCommand({ type: "session_record_result", result: "loss" }));
+  if (schedAddDrawBtn) schedAddDrawBtn.addEventListener("click", () => sendSchedulerCommand({ type: "session_record_result", result: "draw" }));
+  if (schedShuffleBtn) schedShuffleBtn.addEventListener("click", () => sendSchedulerCommand({ type: "session_shuffle" }));
+  if (schedResetBtn) schedResetBtn.addEventListener("click", () => sendSchedulerCommand({ type: "session_reset" }));
   turnMode.addEventListener("change", () => sendPrefs());
 
   themeButtons.forEach((btn) => {

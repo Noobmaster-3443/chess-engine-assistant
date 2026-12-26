@@ -338,11 +338,41 @@ class EngineStudioApp:
                 status = self.config.update_session_scheduler(updates)
                 self.log(
                     f"[scheduler] updated: enabled={status['enabled']} "
+                    f"pattern={status['pattern']} rate={status['win_rate']}% "
+                    f"target={status['target_wins']}W/{status['target_losses']}L "
                     f"{status['played']}/{status['total_games']} "
                     f"(W:{status['wins']} L:{status['losses']} D:{status['draws']}) "
                     f"next={status['current_target'].upper()}"
                 )
                 await self._apply_scheduler_engine(source="scheduler")
+                await self._broadcast(self._build_state_payload())
+
+        elif msg_type == "session_shuffle":
+            status = self.config.shuffle_session_scheduler()
+            self.log(
+                f"[scheduler] shuffled ({status['pattern']}): "
+                f"next={status['current_target'].upper()}"
+            )
+            await self._apply_scheduler_engine(source="scheduler")
+            await self._broadcast(self._build_state_payload())
+
+        elif msg_type == "session_record_result":
+            result = str(data.get("result") or "").strip().lower()
+            ok, rec_status = self.config.record_session_game_result(result, game_id="")
+            status = self.config.get_session_scheduler_status()
+            if ok:
+                msg_txt = (
+                    f"บันทึกผล {status['played']}/{status['total_games']} ({result.upper()}) · "
+                    f"W:{status['wins']} L:{status['losses']} D:{status['draws']}"
+                )
+                if rec_status == "completed":
+                    msg_txt = f"ครบโควตา! {msg_txt}"
+                else:
+                    msg_txt = f"{msg_txt} → ตาต่อไป: {status['current_target'].upper()}"
+                self.log(f"[scheduler] manual {msg_txt}")
+                self._show_toast_safe(msg_txt)
+                if rec_status != "completed":
+                    await self._apply_scheduler_engine(source="scheduler")
                 await self._broadcast(self._build_state_payload())
 
         elif msg_type == "session_reset":
@@ -417,8 +447,13 @@ class EngineStudioApp:
                 await self.engine_mgr.reanalyze_last()
 
     async def _apply_scheduler_engine(self, source: str = "scheduler"):
+        sched = self.config.get_session_scheduler()
+        if not sched.get("enabled"):
+            return
         eng_id = self.config.get_scheduled_engine_id()
         if not eng_id:
+            target = str(sched.get("current_target", "win")).upper()
+            self.log(f"[scheduler] no engine assigned for {target} round")
             return
         if eng_id == self.config.data.get("active_engine_id"):
             return
