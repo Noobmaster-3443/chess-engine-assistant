@@ -604,6 +604,111 @@
       font-family: 'Consolas', monospace;
     }
 
+    .sched-preset-row {
+      display: flex;
+      gap: 4px;
+      margin-top: 5px;
+    }
+
+    .sched-preset-btn {
+      flex: 1;
+      padding: 2px 0;
+      font-size: 10px;
+      font-weight: 600;
+      font-family: 'Consolas', monospace;
+      border-radius: 5px;
+      border: 1px solid var(--border);
+      background: var(--bg-input);
+      color: var(--text-sub);
+      cursor: pointer;
+    }
+
+    .sched-preset-btn:hover {
+      background: var(--bg-hover);
+      color: var(--text-main);
+    }
+
+    .sched-preset-btn.active {
+      border-color: var(--accent-border);
+      background: var(--accent-soft);
+      color: var(--accent-text);
+    }
+
+    .sched-preview {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 3px;
+      margin-top: 6px;
+      padding: 5px 6px;
+      border-radius: 6px;
+      background: var(--bg-input);
+      border: 1px solid var(--border);
+      min-height: 24px;
+      align-items: center;
+    }
+
+    .sched-chip {
+      font-family: 'Consolas', monospace;
+      font-size: 9.5px;
+      font-weight: 700;
+      min-width: 16px;
+      text-align: center;
+      padding: 1px 3px;
+      border-radius: 4px;
+      border: 1px solid transparent;
+    }
+
+    .sched-chip.is-w {
+      background: var(--accent-soft);
+      color: var(--accent-text);
+      border-color: var(--accent-border);
+    }
+
+    .sched-chip.is-l {
+      background: var(--danger-soft);
+      color: var(--danger-text);
+      border-color: var(--danger-border);
+    }
+
+    .sched-chip.is-next {
+      outline: 1.5px solid var(--text-main);
+      outline-offset: 0px;
+    }
+
+    .sched-actions {
+      display: flex;
+      gap: 4px;
+      margin-top: 6px;
+    }
+
+    .sched-mini-btn {
+      flex: 1;
+      padding: 3px 4px;
+      min-height: 23px;
+      font-size: 10px;
+      font-weight: 600;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--bg-input);
+      color: var(--text-main);
+      cursor: pointer;
+    }
+
+    .sched-mini-btn:hover {
+      background: var(--bg-hover);
+      border-color: var(--border-strong);
+    }
+
+    .sched-mini-btn.is-w {
+      color: var(--accent-text);
+      border-color: var(--accent-border);
+    }
+
+    .sched-mini-btn.is-l {
+      color: var(--danger-text);
+      border-color: var(--danger-border);
+    }
+
     @media (prefers-reduced-motion: reduce) {
       *, *::before, *::after {
         transition: none !important;
@@ -749,27 +854,42 @@
       <input class="switch" type="checkbox" role="switch" id="toggleScheduler" />
     </div>
     <div class="auto-options is-disabled" id="schedOptionsBox">
-      <div class="grid-3" style="margin-top:0;">
+      <div class="grid-2" style="margin-top:0;">
         <div class="field-stack">
-          <label for="schedTotal">Total</label>
+          <label for="schedTotal">Total (เกม)</label>
           <input type="number" id="schedTotal" min="1" max="10000" value="100" />
         </div>
         <div class="field-stack">
-          <label for="schedTargetWins">Wins</label>
+          <label for="schedWinRate">Win Rate (%)</label>
+          <input type="number" id="schedWinRate" min="0" max="100" value="50" />
+        </div>
+      </div>
+      <div class="sched-preset-row" role="group" aria-label="Win rate presets">
+        <button type="button" class="sched-preset-btn" data-rate-preset="50">50%</button>
+        <button type="button" class="sched-preset-btn" data-rate-preset="60">60%</button>
+        <button type="button" class="sched-preset-btn" data-rate-preset="70">70%</button>
+        <button type="button" class="sched-preset-btn" data-rate-preset="80">80%</button>
+      </div>
+      <div class="grid-2" style="margin-top:6px;">
+        <div class="field-stack">
+          <label for="schedTargetWins">Wins (เป้าชนะ)</label>
           <input type="number" id="schedTargetWins" min="0" max="10000" value="50" />
         </div>
         <div class="field-stack">
-          <label for="schedTargetLosses">Losses</label>
+          <label for="schedTargetLosses">Losses (เป้าแพ้)</label>
           <input type="number" id="schedTargetLosses" min="0" max="10000" value="50" />
         </div>
       </div>
       <div class="field-stack" style="margin-top:7px;">
         <label for="schedPattern">รูปแบบการสลับ</label>
         <select id="schedPattern">
-          <option value="strict_alternating">Strict Alternating (W-L-W-L)</option>
-          <option value="block_shuffled">Block Shuffled (กึ่งสุ่มบล็อกละ 4)</option>
+          <option value="natural_streaks">Natural Streaks (สุ่มเป็นช่วงสมจริง)</option>
+          <option value="weighted_spread">Weighted Spread (กระจายตามสัดส่วน)</option>
+          <option value="block_shuffled">Block Shuffled (สุ่มในบล็อก 4–6 เกม)</option>
+          <option value="strict_alternating">Strict Alternating (สลับ W-L)</option>
         </select>
       </div>
+      <div class="sched-preview" id="schedPreview" aria-label="คิวเกมถัดไป"></div>
       <div class="grid-2" style="margin-top:7px;">
         <div class="field-stack">
           <label for="schedWinEngine">Win Engine</label>
@@ -784,9 +904,16 @@
           </select>
         </div>
       </div>
-      <div class="auto-meta-row" style="margin-top:7px;">
+      <div class="auto-meta-row" style="margin-top:6px;">
         <span id="schedProgressText">0/100 · W:0 L:0 D:0</span>
-        <button type="button" id="schedResetBtn" class="slot-btn" style="padding:2px 8px; min-height:22px; font-size:10px; flex:0 0 auto;">Reset</button>
+        <span id="schedTargetSummary">50W / 50L (50%)</span>
+      </div>
+      <div class="sched-actions">
+        <button type="button" id="schedAddWinBtn" class="sched-mini-btn is-w" title="บันทึกชนะ (+1) และสลับตาถัดไป">+W</button>
+        <button type="button" id="schedAddLossBtn" class="sched-mini-btn is-l" title="บันทึกแพ้ (+1) และสลับตาถัดไป">+L</button>
+        <button type="button" id="schedAddDrawBtn" class="sched-mini-btn" title="บันทึกเสมอ (+1)">+D</button>
+        <button type="button" id="schedShuffleBtn" class="sched-mini-btn" title="สุ่มลำดับคิวที่เหลือใหม่">Shuffle</button>
+        <button type="button" id="schedResetBtn" class="sched-mini-btn" title="รีเซ็ตตัวนับเป็น 0">Reset</button>
       </div>
     </div>
   </section>

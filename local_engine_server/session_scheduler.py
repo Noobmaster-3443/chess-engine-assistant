@@ -1,19 +1,52 @@
+import math
 import random
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-VALID_PATTERNS = ("strict_alternating", "block_shuffled")
+VALID_PATTERNS = (
+    "natural_streaks",
+    "weighted_spread",
+    "block_shuffled",
+    "strict_alternating",
+)
 VALID_RESULTS = ("win", "loss", "draw")
+
+
+def _safe_int(value: Any, fallback: int, minimum: int = 0, maximum: int = 10000) -> int:
+    try:
+        n = int(float(value))
+    except (TypeError, ValueError):
+        return fallback
+    return max(minimum, min(maximum, n))
+
+
+def _round_half_up(value: float) -> int:
+    return int(math.floor(value + 0.5))
+
+
+def compute_targets_from_rate(total_games: int, win_rate: int) -> Tuple[int, int]:
+    total = max(0, int(total_games))
+    rate = max(0, min(100, int(win_rate)))
+    wins = max(0, min(total, _round_half_up(total * rate / 100.0)))
+    losses = total - wins
+    return wins, losses
+
+
+def compute_rate_from_targets(total_games: int, target_wins: int) -> int:
+    if total_games <= 0:
+        return 50
+    return max(0, min(100, _round_half_up(target_wins * 100.0 / total_games)))
 
 
 def default_session_scheduler() -> Dict[str, Any]:
     state: Dict[str, Any] = {
         "enabled": False,
         "total_games": 100,
+        "win_rate": 50,
         "target_wins": 50,
         "target_losses": 50,
         "win_engine_id": "",
         "lose_engine_id": "",
-        "pattern": "strict_alternating",
+        "pattern": "natural_streaks",
         "played": 0,
         "wins": 0,
         "losses": 0,
@@ -27,14 +60,6 @@ def default_session_scheduler() -> Dict[str, Any]:
     }
     rebalance_state(state, force_rebuild=True)
     return state
-
-
-def _safe_int(value: Any, fallback: int, minimum: int = 0, maximum: int = 10000) -> int:
-    try:
-        n = int(value)
-    except (TypeError, ValueError):
-        return fallback
-    return max(minimum, min(maximum, n))
 
 
 def remaining_quotas(state: Dict[str, Any]) -> Tuple[int, int, int]:
@@ -56,10 +81,165 @@ def is_session_complete(state: Dict[str, Any]) -> bool:
     return total > 0 and played >= total
 
 
+def _build_strict_alternating(w: int, l: int, last_target: Optional[str]) -> List[str]:
+    total = w + l
+    if w == 0:
+        return ["loss"] * l
+    if l == 0:
+        return ["win"] * w
+
+    # Exact equal counts -> pure W-L-W-L alternation
+    if w == l:
+        out: List[str] = []
+        pick = "loss" if last_target == "win" else "win"
+        for _ in range(total):
+            out.append(pick)
+            pick = "loss" if pick == "win" else "win"
+        return out
+
+    # Uneven counts -> clean Bresenham distribution so extra W/L spread evenly
+    # without dumping runs at either the start or the end.
+    out = []
+    acc = 0.0 if last_target != "win" else -0.5
+    ratio = w / total
+    rem_w, rem_l = w, l
+    for _ in range(total):
+        if rem_w == 0:
+            pick = "loss"
+        elif rem_l == 0:
+            pick = "win"
+        else:
+            acc += ratio
+            if acc >= 0.5:
+                pick = "win"
+                acc -= 1.0
+            else:
+                pick = "loss"
+        out.append(pick)
+        if pick == "win":
+            rem_w -= 1
+        else:
+            rem_l -= 1
+    return out
+
+
+def _build_weighted_spread(w: int, l: int, last_target: Optional[str], rand: random.Random) -> List[str]:
+    total = w + l
+    if w == 0:
+        return ["loss"] * l
+    if l == 0:
+        return ["win"] * w
+
+    # Bresenham/error-diffusion pacing with subtle jitter so even 50/50 avoids
+    # rigid W-L-W-L while keeping the running ratio tightly balanced.
+    target_ratio = w / total
+    balance = rand.uniform(-0.3, 0.3)
+    if last_target == "win":
+        balance -= 0.2
+    elif last_target == "loss":
+        balance += 0.2
+
+    out: List[str] = []
+    for _ in range(total):
+        if w == 0:
+            pick = "loss"
+        elif l == 0:
+            pick = "win"
+        else:
+            balance += target_ratio + rand.uniform(-0.22, 0.22)
+            if balance >= 0.5:
+                pick = "win"
+                balance -= 1.0
+            else:
+                pick = "loss"
+        out.append(pick)
+        if pick == "win":
+            w -= 1
+        else:
+            l -= 1
+    return out
+
+
+def _build_block_shuffled(w: int, l: int, rand: random.Random) -> List[str]:
+    out: List[str] = []
+    while w > 0 or l > 0:
+        total = w + l
+        block_size = min(total, rand.choice((4, 4, 5, 6)) if total >= 6 else total)
+        # Proportional win count inside this small block
+        bw = _round_half_up(block_size * (w / total))
+        bw = max(0, min(w, block_size, bw))
+        bl = block_size - bw
+        if bl > l:
+            bl = l
+            bw = block_size - bl
+        block = (["win"] * bw) + (["loss"] * bl)
+        rand.shuffle(block)
+        out.extend(block)
+        w -= bw
+        l -= bl
+    return out
+
+
+def _build_natural_streaks(w: int, l: int, last_target: Optional[str], rand: random.Random) -> List[str]:
+    """Generate human-like alternating variable streaks (1-3, rare 4 for skewed ratios)."""
+    total_init = w + l
+    if w == 0:
+        return ["loss"] * l
+    if l == 0:
+        return ["win"] * w
+
+    target_ratio = w / total_init
+    out: List[str] = []
+    if last_target == "win":
+        side = "loss"
+    elif last_target == "loss":
+        side = "win"
+    else:
+        side = "win" if (w > l or (w == l and rand.random() < 0.5)) else "loss"
+
+    while w > 0 or l > 0:
+        if w == 0:
+            out.extend(["loss"] * l)
+            break
+        if l == 0:
+            out.extend(["win"] * w)
+            break
+
+        avail = w if side == "win" else l
+        other = l if side == "win" else w
+        side_ratio = target_ratio if side == "win" else (1.0 - target_ratio)
+
+        # Streak length adapts smoothly to target ratio AND remaining ratio
+        rem_ratio = avail / (avail + other)
+        eff_ratio = (side_ratio + rem_ratio) / 2.0
+        if eff_ratio >= 0.72:
+            streak_choices = (2, 2, 3, 3, 4)
+        elif eff_ratio >= 0.58:
+            streak_choices = (1, 2, 2, 3)
+        elif eff_ratio <= 0.30:
+            streak_choices = (1, 1, 1, 2)
+        else:
+            streak_choices = (1, 1, 2, 2, 3)
+
+        streak = min(avail, rand.choice(streak_choices))
+        # Avoid consuming the whole side too early when the other side still has several games
+        if avail - streak == 0 and other >= 3 and avail >= 2:
+            streak = avail - 1
+
+        out.extend([side] * streak)
+        if side == "win":
+            w -= streak
+        else:
+            l -= streak
+        side = "loss" if side == "win" else "win"
+
+    return out
+
+
 def build_schedule(
     remaining_wins: int,
     remaining_losses: int,
-    pattern: str = "strict_alternating",
+    pattern: str = "natural_streaks",
     last_target: Optional[str] = None,
     rng: Optional[random.Random] = None,
 ) -> List[str]:
@@ -68,51 +248,16 @@ def build_schedule(
     if w == 0 and l == 0:
         return []
 
-    pat = pattern if pattern in VALID_PATTERNS else "strict_alternating"
+    pat = pattern if pattern in VALID_PATTERNS else "natural_streaks"
     rand = rng if rng is not None else random.Random()
 
     if pat == "strict_alternating":
-        out: List[str] = []
-        prev = last_target if last_target in ("win", "loss") else None
-        while w > 0 or l > 0:
-            if w == 0:
-                pick = "loss"
-            elif l == 0:
-                pick = "win"
-            elif prev == "win":
-                pick = "loss"
-            elif prev == "loss":
-                pick = "win"
-            else:
-                pick = "win" if w >= l else "loss"
-            out.append(pick)
-            if pick == "win":
-                w -= 1
-            else:
-                l -= 1
-            prev = pick
-        return out
-
-    # block_shuffled: group into small balanced blocks of size 4 (2W+2L) or 2 (1W+1L)
-    out = []
-    while w > 0 or l > 0:
-        if w >= 2 and l >= 2:
-            block = ["win", "win", "loss", "loss"]
-            w -= 2
-            l -= 2
-        elif w >= 1 and l >= 1:
-            block = ["win", "loss"]
-            w -= 1
-            l -= 1
-        elif w > 0:
-            block = ["win"] * min(2, w)
-            w -= len(block)
-        else:
-            block = ["loss"] * min(2, l)
-            l -= len(block)
-        rand.shuffle(block)
-        out.extend(block)
-    return out
+        return _build_strict_alternating(w, l, last_target)
+    if pat == "weighted_spread":
+        return _build_weighted_spread(w, l, last_target, rand)
+    if pat == "block_shuffled":
+        return _build_block_shuffled(w, l, rand)
+    return _build_natural_streaks(w, l, last_target, rand)
 
 
 def _pick_fallback_target(state: Dict[str, Any]) -> str:
@@ -136,9 +281,9 @@ def rebalance_state(
     rng: Optional[random.Random] = None,
 ) -> None:
     rem_wins, rem_losses, _ = remaining_quotas(state)
-    pattern = state.get("pattern", "strict_alternating")
+    pattern = state.get("pattern", "natural_streaks")
     if pattern not in VALID_PATTERNS:
-        pattern = "strict_alternating"
+        pattern = "natural_streaks"
         state["pattern"] = pattern
 
     queue = state.get("queue")
@@ -174,8 +319,13 @@ def normalize_session_scheduler(raw: Any, valid_engine_ids: Optional[Set[str]] =
     state["total_games"] = _safe_int(raw.get("total_games"), 100, 0, 10000)
     state["target_wins"] = _safe_int(raw.get("target_wins"), 50, 0, 10000)
     state["target_losses"] = _safe_int(raw.get("target_losses"), 50, 0, 10000)
-    pat = str(raw.get("pattern", "strict_alternating"))
-    state["pattern"] = pat if pat in VALID_PATTERNS else "strict_alternating"
+    if "win_rate" in raw:
+        state["win_rate"] = _safe_int(raw.get("win_rate"), 50, 0, 100)
+    else:
+        state["win_rate"] = compute_rate_from_targets(state["total_games"], state["target_wins"])
+
+    pat = str(raw.get("pattern", "natural_streaks"))
+    state["pattern"] = pat if pat in VALID_PATTERNS else "natural_streaks"
 
     win_id = str(raw.get("win_engine_id", "") or "").strip()
     lose_id = str(raw.get("lose_engine_id", "") or "").strip()
@@ -210,28 +360,79 @@ def apply_config_update(
     valid_engine_ids: Optional[Set[str]] = None,
     rng: Optional[random.Random] = None,
 ) -> Dict[str, Any]:
-    need_rebuild = False
+    need_rebuild = bool(updates.get("shuffle", False))
 
     if "enabled" in updates:
         state["enabled"] = bool(updates["enabled"])
 
+    prev_total = _safe_int(state.get("total_games"), 100, 0, 10000)
+    prev_rate = _safe_int(
+        state.get("win_rate"),
+        compute_rate_from_targets(prev_total, _safe_int(state.get("target_wins"), 50, 0, 10000)),
+        0,
+        100,
+    )
+    prev_tw = _safe_int(state.get("target_wins"), 50, 0, 10000)
+    prev_tl = _safe_int(state.get("target_losses"), 50, 0, 10000)
+
+    total_changed = False
     if "total_games" in updates:
-        new_total = _safe_int(updates["total_games"], state["total_games"], 0, 10000)
-        if new_total != state["total_games"]:
+        new_total = _safe_int(updates["total_games"], prev_total, 0, 10000)
+        if new_total != prev_total:
             state["total_games"] = new_total
+            total_changed = True
             need_rebuild = True
+    cur_total = _safe_int(state.get("total_games"), 100, 0, 10000)
 
-    if "target_wins" in updates:
-        new_tw = _safe_int(updates["target_wins"], state["target_wins"], 0, 10000)
-        if new_tw != state["target_wins"]:
-            state["target_wins"] = new_tw
+    rate_changed = False
+    if "win_rate" in updates:
+        new_rate = _safe_int(updates["win_rate"], prev_rate, 0, 100)
+        if new_rate != prev_rate:
+            state["win_rate"] = new_rate
+            rate_changed = True
             need_rebuild = True
+    else:
+        state["win_rate"] = prev_rate
 
-    if "target_losses" in updates:
-        new_tl = _safe_int(updates["target_losses"], state["target_losses"], 0, 10000)
-        if new_tl != state["target_losses"]:
-            state["target_losses"] = new_tl
-            need_rebuild = True
+    has_explicit_wins = "target_wins" in updates
+    has_explicit_losses = "target_losses" in updates
+    explicit_wins_val = _safe_int(updates["target_wins"], prev_tw, 0, 10000) if has_explicit_wins else prev_tw
+    explicit_losses_val = _safe_int(updates["target_losses"], prev_tl, 0, 10000) if has_explicit_losses else prev_tl
+    wins_actually_changed = has_explicit_wins and explicit_wins_val != prev_tw
+    losses_actually_changed = has_explicit_losses and explicit_losses_val != prev_tl
+
+    # Priority:
+    # 1. If win_rate or total_games changed (and user didn't simultaneously edit wins/losses),
+    #    auto-calculate target_wins / target_losses from total_games * win_rate%.
+    # 2. If user edited target_wins directly -> sync target_losses and win_rate.
+    # 3. If user edited target_losses directly -> sync target_wins and win_rate.
+    if (rate_changed or total_changed) and not (wins_actually_changed or losses_actually_changed):
+        tw, tl = compute_targets_from_rate(cur_total, state["win_rate"])
+        state["target_wins"] = tw
+        state["target_losses"] = tl
+        need_rebuild = True
+    elif wins_actually_changed and not losses_actually_changed:
+        tw = max(0, min(cur_total, explicit_wins_val)) if cur_total > 0 else explicit_wins_val
+        tl = max(0, cur_total - tw) if cur_total > 0 else explicit_losses_val
+        state["target_wins"] = tw
+        state["target_losses"] = tl
+        state["win_rate"] = compute_rate_from_targets(cur_total, tw)
+        need_rebuild = True
+    elif losses_actually_changed and not wins_actually_changed:
+        tl = max(0, min(cur_total, explicit_losses_val)) if cur_total > 0 else explicit_losses_val
+        tw = max(0, cur_total - tl) if cur_total > 0 else explicit_wins_val
+        state["target_wins"] = tw
+        state["target_losses"] = tl
+        state["win_rate"] = compute_rate_from_targets(cur_total, tw)
+        need_rebuild = True
+    elif wins_actually_changed and losses_actually_changed:
+        state["target_wins"] = explicit_wins_val
+        state["target_losses"] = explicit_losses_val
+        if cur_total > 0 and explicit_wins_val + explicit_losses_val != cur_total:
+            state["total_games"] = explicit_wins_val + explicit_losses_val
+            cur_total = state["total_games"]
+        state["win_rate"] = compute_rate_from_targets(cur_total, explicit_wins_val)
+        need_rebuild = True
 
     if "pattern" in updates:
         pat = str(updates["pattern"])
@@ -256,6 +457,11 @@ def apply_config_update(
         return state
 
     rebalance_state(state, force_rebuild=need_rebuild, rng=rng)
+    return state
+
+
+def shuffle_remaining(state: Dict[str, Any], rng: Optional[random.Random] = None) -> Dict[str, Any]:
+    rebalance_state(state, force_rebuild=True, rng=rng)
     return state
 
 
@@ -310,8 +516,6 @@ def record_game_result(
         state["last_completed_game_id"] = gid
     state["current_game_id"] = ""
 
-    # If the queue's front item matches the result we just recorded, pop it cleanly;
-    # otherwise rebuild from remaining quotas so we rebalance smoothly.
     matched_queue = bool(
         isinstance(state.get("queue"), list)
         and state["queue"]
@@ -337,14 +541,18 @@ def select_engine_id(state: Dict[str, Any]) -> Optional[str]:
 
 def build_public_status(state: Dict[str, Any]) -> Dict[str, Any]:
     rem_wins, rem_losses, rem_total = remaining_quotas(state)
+    total = _safe_int(state.get("total_games"), 100, 0, 10000)
+    tw = _safe_int(state.get("target_wins"), 50, 0, 10000)
+    win_rate = _safe_int(state.get("win_rate"), compute_rate_from_targets(total, tw), 0, 100)
     return {
         "enabled": bool(state.get("enabled", False)),
-        "total_games": _safe_int(state.get("total_games"), 100, 0, 10000),
-        "target_wins": _safe_int(state.get("target_wins"), 50, 0, 10000),
+        "total_games": total,
+        "win_rate": win_rate,
+        "target_wins": tw,
         "target_losses": _safe_int(state.get("target_losses"), 50, 0, 10000),
         "win_engine_id": str(state.get("win_engine_id", "") or ""),
         "lose_engine_id": str(state.get("lose_engine_id", "") or ""),
-        "pattern": str(state.get("pattern", "strict_alternating")),
+        "pattern": str(state.get("pattern", "natural_streaks")),
         "played": _safe_int(state.get("played"), 0, 0, 10000),
         "wins": _safe_int(state.get("wins"), 0, 0, 10000),
         "losses": _safe_int(state.get("losses"), 0, 0, 10000),
@@ -357,5 +565,5 @@ def build_public_status(state: Dict[str, Any]) -> Dict[str, Any]:
         "remaining_games": rem_total,
         "complete": is_session_complete(state),
         "next_engine_id": select_engine_id(state) or "",
-        "upcoming": list(state.get("queue", [])[:6]),
+        "upcoming": list(state.get("queue", [])[:16]),
     }

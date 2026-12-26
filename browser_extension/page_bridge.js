@@ -6,6 +6,7 @@
   let lastPostedGameResult = null;
   let lastPostedPlayingAs = null;
   let lastPostedClockBucket = null;
+  let lastPostedUrl = "";
 
   function collectElements(root, out = []) {
     if (!root || !root.querySelectorAll) return out;
@@ -167,7 +168,7 @@
     } catch (e) {}
 
     const modal = document.querySelector(
-      ".game-over-modal-container, .game-over-header-component, [data-cy='game-over-modal'], .board-modal-container .game-over-modal-content"
+      ".game-over-modal-container, .game-over-header-component, [data-cy='game-over-modal'], .board-modal-container .game-over-modal-content, .modal-game-over-component, .live-game-over-component"
     );
     if (modal) {
       const r = modal.getBoundingClientRect();
@@ -176,36 +177,92 @@
     return false;
   }
 
+  function mapResultToken(token, playingAs) {
+    if (!token) return null;
+    const s = String(token).toLowerCase().trim();
+    if (!s || s === "*" || s === "ongoing") return null;
+    if (/abort|ยกเลิก/.test(s)) return "aborted";
+    if (/1\/2|0\.5|\bdraw\b|\bdrawn\b|stalemate|repetition|insufficient|50move|50-move|agreed|agreement|timevsinsufficient|เสมอ/.test(s)) {
+      return "draw";
+    }
+    if (s === "1-0" || s === "white" || s === "w") {
+      return playingAs === "b" ? "loss" : "win";
+    }
+    if (s === "0-1" || s === "black" || s === "b") {
+      return playingAs === "b" ? "win" : "loss";
+    }
+    if (s === "win" || s === "won") return "win";
+    if (s === "loss" || s === "lost" || s === "lose" || s === "checkmated" || s === "resigned" || s === "timeout" || s === "abandoned") {
+      return "loss";
+    }
+    return null;
+  }
+
   function detectGameResult(board, playingAs) {
+    // 1. PGN / Headers Result tag (works across English, Thai, bot & live games)
     try {
-      if (board?.game && typeof board.game.getGameResult === "function") {
-        const res = board.game.getGameResult();
-        if (res && res !== "ongoing") {
-          const asStr = typeof res === "string"
-            ? res.toLowerCase().trim()
-            : JSON.stringify(res).toLowerCase();
-          if (/\bdraw\b|stalemate|repetition|insufficient|1\/2|0\.5/.test(asStr)) {
-            return "draw";
+      if (board?.game) {
+        if (typeof board.game.getHeaders === "function") {
+          const hdrs = board.game.getHeaders();
+          if (hdrs?.Result) {
+            const mapped = mapResultToken(hdrs.Result, playingAs);
+            if (mapped) return mapped;
           }
-          if (asStr === "1-0" || asStr === "white" || /"winner":"w"|"winner":"white"|"result":"1-0"/.test(asStr)) {
-            return playingAs === "b" ? "loss" : "win";
+        }
+        if (typeof board.game.getPGN === "function") {
+          const pgn = board.game.getPGN();
+          if (pgn && typeof pgn === "string") {
+            const m = pgn.match(/\[Result\s+"([^"]+)"\]/i);
+            if (m && m[1]) {
+              const mapped = mapResultToken(m[1], playingAs);
+              if (mapped) return mapped;
+            }
           }
-          if (asStr === "0-1" || asStr === "black" || /"winner":"b"|"winner":"black"|"result":"0-1"/.test(asStr)) {
-            return playingAs === "b" ? "win" : "loss";
+        }
+        if (typeof board.game.getGameResult === "function") {
+          const res = board.game.getGameResult();
+          if (res && res !== "ongoing") {
+            if (typeof res === "string") {
+              const mapped = mapResultToken(res, playingAs);
+              if (mapped) return mapped;
+            } else if (typeof res === "object") {
+              if (res.isDraw === true) return "draw";
+              if (res.isAborted === true) return "aborted";
+              const cand = res.result || res.winner || res.winnerColor || res.color || "";
+              const mapped = mapResultToken(cand, playingAs);
+              if (mapped) return mapped;
+              const asStr = JSON.stringify(res).toLowerCase();
+              if (/abort/.test(asStr)) return "aborted";
+              if (/\bdraw\b|stalemate|repetition|insufficient|1\/2|0\.5/.test(asStr)) return "draw";
+              if (/"winner"\s*:\s*(?:"w"|"white"|1)\b|"result"\s*:\s*"1-0"/.test(asStr)) {
+                return playingAs === "b" ? "loss" : "win";
+              }
+              if (/"winner"\s*:\s*(?:"b"|"black"|2)\b|"result"\s*:\s*"0-1"/.test(asStr)) {
+                return playingAs === "b" ? "win" : "loss";
+              }
+              if (/"white"\s*:\s*\{[^}]*"result"\s*:\s*"win"/.test(asStr)) {
+                return playingAs === "b" ? "loss" : "win";
+              }
+              if (/"black"\s*:\s*\{[^}]*"result"\s*:\s*"win"/.test(asStr)) {
+                return playingAs === "b" ? "win" : "loss";
+              }
+            }
           }
-          if (asStr === "win" || asStr === "won") return "win";
-          if (asStr === "loss" || asStr === "lost") return "loss";
         }
       }
     } catch (e) {}
 
+    // 2. Game-over modal title / body text (English & Thai)
     const selectors = [
       ".game-over-header-component .header-title-component",
       ".game-over-header-component",
       "[data-cy='game-over-modal'] .header-title-component",
       ".game-over-modal-content .header-title-component",
+      ".modal-game-over-component .header-title-component",
       ".game-over-modal-container",
-      ".game-over-modal-content"
+      ".game-over-modal-content",
+      ".modal-game-over-component",
+      ".live-game-over-component"
     ];
     for (const sel of selectors) {
       const el = document.querySelector(sel);
@@ -215,27 +272,40 @@
       const txt = (el.textContent || "").replace(/\s+/g, " ").trim().toLowerCase();
       if (!txt) continue;
 
-      if (/\bdraw\b|stalemate|repetition|insufficient|agreement|50-move|เสมอ/.test(txt)) {
+      if (/game\s+aborted|\baborted\b|เกมถูกยกเลิก/.test(txt)) {
+        return "aborted";
+      }
+      if (/\bdraw\b|\bdrawn\b|stalemate|repetition|insufficient|agreement|50-move|½\s*-\s*½|เสมอ/.test(txt)) {
         return "draw";
       }
-      if (/you won|\bwon!\b|\bvictory\b|คุณชนะ/.test(txt)) {
+      if (/you\s+won|won!|\bwon\b|\bvictory\b|คุณชนะ/.test(txt)) {
         return "win";
       }
-      if (/you lost|\blost!\b|\bdefeat\b|คุณแพ้/.test(txt)) {
+      if (/you\s+lost|lost!|\blost\b|\bdefeat\b|คุณแพ้/.test(txt)) {
         return "loss";
       }
-      if (/white won|white wins|ขาวชนะ/.test(txt)) {
+      if (/white\s+won|white\s+wins|ขาวชนะ/.test(txt)) {
         return playingAs === "b" ? "loss" : "win";
       }
-      if (/black won|black wins|ดำชนะ/.test(txt)) {
+      if (/black\s+won|black\s+wins|ดำชนะ/.test(txt)) {
         return playingAs === "b" ? "win" : "loss";
       }
-      if (/\b1-0\b/.test(txt)) {
+      if (/\b1\s*-\s*0\b/.test(txt)) {
         return playingAs === "b" ? "loss" : "win";
       }
-      if (/\b0-1\b/.test(txt)) {
+      if (/\b0\s*-\s*1\b/.test(txt)) {
         return playingAs === "b" ? "win" : "loss";
       }
+    }
+
+    // 3. Fallback: player score badges / winner class on bottom vs top player cards
+    const bottomEl = document.querySelector("#board-layout-player-bottom, .board-layout-player-bottom, .player-bottom");
+    const topEl = document.querySelector("#board-layout-player-top, .board-layout-player-top, .player-top");
+    if (bottomEl && topEl) {
+      const bottomWin = !!bottomEl.querySelector(".game-over-player-win, .winner-icon, .icon-crown, .player-rating-won");
+      const topWin = !!topEl.querySelector(".game-over-player-win, .winner-icon, .icon-crown, .player-rating-won");
+      if (bottomWin && !topWin) return "win";
+      if (topWin && !bottomWin) return "loss";
     }
 
     return "unknown";
@@ -443,6 +513,7 @@
     const gameOver = detectGameOver(board);
     const clockSec = readPlayerClockSeconds();
     const clkBkt = clockBucket(clockSec);
+    const gameUrl = window.location.href || "";
 
     if (board.game && typeof board.game.getFEN === "function") {
       try {
@@ -468,7 +539,8 @@
             gameOver === lastPostedGameOver &&
             gameResult === lastPostedGameResult &&
             playingAs === lastPostedPlayingAs &&
-            clkBkt === lastPostedClockBucket
+            clkBkt === lastPostedClockBucket &&
+            gameUrl === lastPostedUrl
           ) {
             return;
           }
@@ -478,6 +550,7 @@
           lastPostedGameResult = gameResult;
           lastPostedPlayingAs = playingAs;
           lastPostedClockBucket = clkBkt;
+          lastPostedUrl = gameUrl;
 
           window.postMessage(
             {
@@ -487,6 +560,7 @@
               playingAs,
               gameOver,
               gameResult,
+              gameUrl,
               clockSec,
               status: gameOver
                 ? "จบเกมแล้ว"
@@ -510,7 +584,8 @@
         gameOver !== lastPostedGameOver ||
         gameResult !== lastPostedGameResult ||
         playingAs !== lastPostedPlayingAs ||
-        clkBkt !== lastPostedClockBucket)
+        clkBkt !== lastPostedClockBucket ||
+        gameUrl !== lastPostedUrl)
     ) {
       lastPostedFen = domRes.fen;
       lastPostedFlipped = domRes.flipped;
@@ -518,6 +593,7 @@
       lastPostedGameResult = gameResult;
       lastPostedPlayingAs = playingAs;
       lastPostedClockBucket = clkBkt;
+      lastPostedUrl = gameUrl;
       window.postMessage(
         {
           source: "CHESS_ENGINE_BRIDGE",
@@ -526,6 +602,7 @@
           playingAs,
           gameOver,
           gameResult,
+          gameUrl,
           clockSec,
           status: gameOver ? "จบเกมแล้ว" : domRes.status
         },

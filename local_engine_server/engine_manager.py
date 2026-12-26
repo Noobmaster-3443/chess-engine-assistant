@@ -18,6 +18,7 @@ from session_scheduler import (
     record_game_result as scheduler_record_game_result,
     reset_session as scheduler_reset_session,
     select_engine_id as scheduler_select_engine_id,
+    shuffle_remaining as scheduler_shuffle_remaining,
     start_game as scheduler_start_game,
 )
 
@@ -333,6 +334,12 @@ class ConfigStore:
     def reset_session_scheduler(self) -> Dict[str, Any]:
         sched = self.get_session_scheduler()
         scheduler_reset_session(sched)
+        self.save()
+        return scheduler_public_status(sched)
+
+    def shuffle_session_scheduler(self) -> Dict[str, Any]:
+        sched = self.get_session_scheduler()
+        scheduler_shuffle_remaining(sched)
         self.save()
         return scheduler_public_status(sched)
 

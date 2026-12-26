@@ -230,6 +230,9 @@
   let currentSessionGameId = "";
   let sessionGameEndSentForId = "";
   let sessionEndRetryTimer = null;
+  let sessionEndRetryCount = 0;
+  let lastBridgeGameUrl = "";
+  let lastBridgeFullmove = 0;
   let currentLines = [];
   let serverState = { engines: [], active_engine_id: null, settings: { depth: 16, multipv: 2 } };
   let isConnected = false;
@@ -486,6 +489,7 @@
       clearTimeout(sessionEndRetryTimer);
       sessionEndRetryTimer = null;
     }
+    sessionEndRetryCount = 0;
   }
 
   function ensureSessionGameStarted() {
@@ -494,6 +498,7 @@
     if (!currentSessionGameId) {
       currentSessionGameId = `g_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
       sessionGameEndSentForId = "";
+      console.log("[Chess Engine Studio] session_game_start:", currentSessionGameId);
       ws.send(
         JSON.stringify({
           type: "session_game_start",
@@ -506,6 +511,12 @@
   function sendSessionGameEnd(rawResult) {
     if (!isSchedulerEnabled() || !ws || ws.readyState !== WebSocket.OPEN) return;
     const norm = String(rawResult || "").toLowerCase();
+    if (norm === "aborted") {
+      clearSessionEndRetryTimer();
+      sessionGameEndSentForId = currentSessionGameId || "__aborted__";
+      console.log("[Chess Engine Studio] game aborted (not counted)");
+      return;
+    }
     if (!["win", "loss", "draw"].includes(norm)) return;
     if (!currentSessionGameId) {
       currentSessionGameId = `g_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
@@ -513,6 +524,7 @@
     if (sessionGameEndSentForId === currentSessionGameId) return;
     clearSessionEndRetryTimer();
     sessionGameEndSentForId = currentSessionGameId;
+    console.log("[Chess Engine Studio] session_game_end:", currentSessionGameId, norm);
     ws.send(
       JSON.stringify({
         type: "session_game_end",
@@ -525,17 +537,20 @@
   function handleSessionGameOver(rawResult) {
     if (!isSchedulerEnabled()) return;
     const norm = String(rawResult || "").toLowerCase();
-    if (["win", "loss", "draw"].includes(norm)) {
+    if (norm === "aborted" || ["win", "loss", "draw"].includes(norm)) {
       sendSessionGameEnd(norm);
       return;
     }
-    if (sessionEndRetryTimer) return;
-    // Wait briefly for game-over modal text to render on Chess.com
+    if (sessionGameEndSentForId && sessionGameEndSentForId === currentSessionGameId) return;
+    if (sessionEndRetryTimer || sessionEndRetryCount >= 12) return;
+    // Keep retrying while the game-over modal finishes rendering on Chess.com
+    sessionEndRetryCount += 1;
     sessionEndRetryTimer = setTimeout(() => {
       sessionEndRetryTimer = null;
       if (!lastBridgeGameOver) return;
+      if (sessionGameEndSentForId && sessionGameEndSentForId === currentSessionGameId) return;
       requestBridgeScan(true);
-    }, 650);
+    }, 600);
   }
 
   let extStatePushTimer = null;
@@ -1264,7 +1279,7 @@
     if (event.data?.source !== "CHESS_ENGINE_BRIDGE") {
       return;
     }
-    const { fen, flipped, playingAs, gameOver, gameResult, clockSec, status } = event.data;
+    const { fen, flipped, playingAs, gameOver, gameResult, gameUrl, clockSec, status } = event.data;
     if (typeof playingAs === "string" && (playingAs === "w" || playingAs === "b")) {
       lastBridgePlayingAs = playingAs;
     }
@@ -1278,6 +1293,26 @@
     } else if (gameResult === null) {
       lastBridgeGameResult = null;
     }
+    // Detect URL navigation or fullmove reset (e.g. clicking New Game/Rematch directly)
+    const curFullmove = fen ? parseInt(fen.split(" ")[5] || "1", 10) || 1 : 0;
+    const urlChanged = !!(gameUrl && lastBridgeGameUrl && gameUrl !== lastBridgeGameUrl);
+    const moveReset = !!(curFullmove === 1 && lastBridgeFullmove >= 3 && !gameOver);
+    if (gameUrl) lastBridgeGameUrl = gameUrl;
+    if (curFullmove > 0) lastBridgeFullmove = curFullmove;
+
+    if ((urlChanged || moveReset) && !gameOver) {
+      clearNextGameTimers();
+      clearSessionEndRetryTimer();
+      currentSessionGameId = "";
+      sessionGameEndSentForId = "";
+      gameCountedForCurrentGame = false;
+      nextGameRetryCount = 0;
+      autoLastPlayedPosKey = "";
+      autoPendingMove = null;
+      autoRetryCount = 0;
+      ensureSessionGameStarted();
+    }
+
     if (typeof gameOver === "boolean") {
       const wasGameOver = lastBridgeGameOver;
       lastBridgeGameOver = gameOver;
@@ -1286,7 +1321,7 @@
         if (userPrefs.autoPlay) {
           handleGameOverTransition("Game Over");
         }
-      } else if (gameOver && wasGameOver && gameResult && gameResult !== "unknown") {
+      } else if (gameOver && wasGameOver) {
         handleSessionGameOver(gameResult);
       } else if (!gameOver && wasGameOver) {
         // Fresh game started — reset per-game guards and resume automatically
