@@ -2,6 +2,8 @@
   let cachedBoard = null;
   let lastPostedFen = "";
   let lastPostedFlipped = null;
+  let lastPostedGameOver = null;
+  let lastPostedPlayingAs = null;
 
   function collectElements(root, out = []) {
     if (!root || !root.querySelectorAll) return out;
@@ -149,15 +151,64 @@
     };
   }
 
+  function detectGameOver(board) {
+    try {
+      if (board?.game) {
+        if (typeof board.game.isGameOver === "function" && board.game.isGameOver()) {
+          return true;
+        }
+        if (typeof board.game.getGameResult === "function") {
+          const res = board.game.getGameResult();
+          if (res && res !== "ongoing") return true;
+        }
+      }
+    } catch (e) {}
+
+    const modal = document.querySelector(
+      ".game-over-modal-container, .game-over-header-component, [data-cy='game-over-modal'], .board-modal-container .game-over-modal-content"
+    );
+    if (modal) {
+      const r = modal.getBoundingClientRect();
+      if (r.width > 40 && r.height > 40) return true;
+    }
+    return false;
+  }
+
+  function getBoardPlayingAs(board, flipped) {
+    try {
+      if (board?.game && typeof board.game.getPlayingAs === "function") {
+        const pa = board.game.getPlayingAs();
+        if (pa === 1) return "w";
+        if (pa === 2) return "b";
+      }
+    } catch (e) {}
+    return flipped ? "b" : "w";
+  }
+
+  function getCurrentFenRaw(board) {
+    if (board?.game && typeof board.game.getFEN === "function") {
+      try {
+        const fen = board.game.getFEN();
+        if (fen && typeof fen === "string" && fen.includes("/")) return fen;
+      } catch (e) {}
+    }
+    const domRes = extractDomFallback(board);
+    return domRes?.fen || null;
+  }
+
   function readAndPostBoard(force = false) {
     const board = findMainBoard();
     if (!board) {
       if (force || lastPostedFen !== "__NONE__") {
         lastPostedFen = "__NONE__";
+        lastPostedGameOver = false;
+        lastPostedPlayingAs = null;
         window.postMessage(
           {
             source: "CHESS_ENGINE_BRIDGE",
             fen: null,
+            gameOver: false,
+            playingAs: null,
             status: "ไม่พบกระดานหมากรุกในหน้านี้"
           },
           "*"
@@ -165,6 +216,8 @@
       }
       return;
     }
+
+    const gameOver = detectGameOver(board);
 
     if (board.game && typeof board.game.getFEN === "function") {
       try {
@@ -180,19 +233,32 @@
               board.classList?.contains("flipped") ||
               board.getAttribute?.("flipped") === "true";
           }
+          const playingAs = getBoardPlayingAs(board, flipped);
 
-          if (!force && fen === lastPostedFen && flipped === lastPostedFlipped) {
+          if (
+            !force &&
+            fen === lastPostedFen &&
+            flipped === lastPostedFlipped &&
+            gameOver === lastPostedGameOver &&
+            playingAs === lastPostedPlayingAs
+          ) {
             return;
           }
           lastPostedFen = fen;
           lastPostedFlipped = flipped;
+          lastPostedGameOver = gameOver;
+          lastPostedPlayingAs = playingAs;
 
           window.postMessage(
             {
               source: "CHESS_ENGINE_BRIDGE",
               fen,
               flipped,
-              status: `อ่านกระดานสำเร็จ (ตา${turn === "w" ? "ขาว" : "ดำ"})`
+              playingAs,
+              gameOver,
+              status: gameOver
+                ? "จบเกมแล้ว"
+                : `อ่านกระดานสำเร็จ (ตา${turn === "w" ? "ขาว" : "ดำ"})`
             },
             "*"
           );
@@ -202,24 +268,58 @@
     }
 
     const domRes = extractDomFallback(board);
-    if (domRes?.fen && (force || domRes.fen !== lastPostedFen || domRes.flipped !== lastPostedFlipped)) {
+    const playingAs = getBoardPlayingAs(board, !!domRes?.flipped);
+    if (
+      domRes?.fen &&
+      (force ||
+        domRes.fen !== lastPostedFen ||
+        domRes.flipped !== lastPostedFlipped ||
+        gameOver !== lastPostedGameOver ||
+        playingAs !== lastPostedPlayingAs)
+    ) {
       lastPostedFen = domRes.fen;
       lastPostedFlipped = domRes.flipped;
+      lastPostedGameOver = gameOver;
+      lastPostedPlayingAs = playingAs;
       window.postMessage(
         {
           source: "CHESS_ENGINE_BRIDGE",
           fen: domRes.fen,
           flipped: !!domRes.flipped,
-          status: domRes.status
+          playingAs,
+          gameOver,
+          status: gameOver ? "จบเกมแล้ว" : domRes.status
         },
         "*"
       );
     }
   }
 
-  function getSquareCenter(board, sq) {
+  function getBoardGridRect(board) {
+    if (!board) return null;
+    const inner =
+      board.shadowRoot?.querySelector(".board, svg.coordinates, svg.arrows") ||
+      board.querySelector("svg.coordinates, svg.arrows");
+    if (inner) {
+      const ir = inner.getBoundingClientRect();
+      if (ir.width >= 100 && ir.height >= 100 && Math.abs(ir.width - ir.height) <= 8) {
+        return ir;
+      }
+    }
     const r = board.getBoundingClientRect();
     if (r.width < 100 || r.height < 100) return null;
+    const size = Math.min(r.width, r.height);
+    return {
+      left: r.left + (r.width - size) / 2,
+      top: r.top + (r.height - size) / 2,
+      width: size,
+      height: size
+    };
+  }
+
+  function getSquareCenter(board, sq) {
+    const r = getBoardGridRect(board);
+    if (!r) return null;
     let flipped = false;
     if (board.game && typeof board.game.getPlayingAs === "function") {
       flipped = board.game.getPlayingAs() === 2;
@@ -257,41 +357,94 @@
       target.dispatchEvent(new PointerEvent("pointerup", { ...base, buttons: 0, pointerId: 1, pointerType: "mouse", isPrimary: true }));
     } catch (e) {}
     target.dispatchEvent(new MouseEvent("mouseup", { ...base, buttons: 0 }));
+    target.dispatchEvent(new MouseEvent("click", { ...base, buttons: 0 }));
   }
 
-  function clickPromotionPiece(board, promoChar) {
-    if (!promoChar) return;
+  function clickPromotionPiece(board, promoChar, triesLeft = 6) {
+    if (!promoChar || triesLeft <= 0) return;
     const piece = promoChar.toLowerCase();
-    const sel = `.promotion-piece.w${piece}, .promotion-piece.b${piece}, [data-piece="w${piece}"], [data-piece="b${piece}"]`;
+    const sel = [
+      `.promotion-piece.w${piece}`,
+      `.promotion-piece.b${piece}`,
+      `[data-piece="w${piece}"]`,
+      `[data-piece="b${piece}"]`,
+      `.promotion-window .${piece}`
+    ].join(", ");
     const btn = (board.shadowRoot || board).querySelector(sel) || document.querySelector(sel);
     if (btn) {
       const r = btn.getBoundingClientRect();
-      dispatchPointerClick(btn, r.left + r.width / 2, r.top + r.height / 2);
+      if (r.width > 5 && r.height > 5) {
+        dispatchPointerClick(btn, r.left + r.width / 2, r.top + r.height / 2);
+        setTimeout(() => readAndPostBoard(true), 80);
+        return;
+      }
     }
+    setTimeout(() => clickPromotionPiece(board, promoChar, triesLeft - 1), 65);
   }
 
-  function executeMove(move, rank) {
-    const postResult = (ok, method, error = "") => {
+  function executeMove(move, rank, meta = {}) {
+    const { attemptId = null, source = "quick", fenBefore = "" } = meta || {};
+    const placementBefore = (fenBefore || "").split(" ")[0];
+
+    const postResult = (ok, method, error = "", extra = {}) => {
       window.postMessage(
-        { source: "CHESS_ENGINE_MOVE_RESULT", ok, move, rank, method, error },
+        {
+          source: "CHESS_ENGINE_MOVE_RESULT",
+          ok,
+          move,
+          rank,
+          method,
+          error,
+          attemptId,
+          moveSource: source,
+          ...extra
+        },
         "*"
       );
     };
 
     if (!move || typeof move !== "string" || move.length < 4) {
-      postResult(false, "none", "Invalid move");
+      postResult(false, "none", "Invalid move", { verified: false });
       return;
     }
 
     const board = findMainBoard();
     if (!board) {
-      postResult(false, "none", "No board");
+      postResult(false, "none", "No board", { verified: false });
       return;
     }
 
     const from = move.slice(0, 2);
     const to = move.slice(2, 4);
     const promotion = move.length >= 5 ? move[4].toLowerCase() : undefined;
+    const beforeNow = placementBefore || (getCurrentFenRaw(board) || "").split(" ")[0];
+
+    const verifyAndReport = (method, delayMs = 130, canRecheck = true) => {
+      setTimeout(() => {
+        const fenAfter = getCurrentFenRaw(board) || "";
+        const placementAfter = fenAfter.split(" ")[0];
+        const changed = !!(beforeNow && placementAfter && placementAfter !== beforeNow);
+        if (!changed && canRecheck) {
+          // One extra wait for animations / network roundtrip / promotion dialog
+          setTimeout(() => {
+            const fenAfter2 = getCurrentFenRaw(board) || "";
+            const placementAfter2 = fenAfter2.split(" ")[0];
+            const changed2 = !!(beforeNow && placementAfter2 && placementAfter2 !== beforeNow);
+            postResult(changed2, method, changed2 ? "" : "Position unchanged", {
+              verified: changed2,
+              fenAfter: fenAfter2
+            });
+            readAndPostBoard(true);
+          }, 260);
+          return;
+        }
+        postResult(changed, method, changed ? "" : "Position unchanged", {
+          verified: changed,
+          fenAfter
+        });
+        readAndPostBoard(true);
+      }, delayMs);
+    };
 
     // 1. Fast path: Chess.com Board API
     if (board.game && typeof board.game.move === "function") {
@@ -304,8 +457,7 @@
           userGenerated: true
         });
         if (res !== false && res !== null) {
-          postResult(true, "api");
-          setTimeout(() => readAndPostBoard(true), 60);
+          verifyAndReport("api", 80, true);
           return;
         }
       } catch (e) {}
@@ -315,7 +467,7 @@
     const pFrom = getSquareCenter(board, from);
     const pTo = getSquareCenter(board, to);
     if (!pFrom || !pTo) {
-      postResult(false, "click", "Square coords failed");
+      postResult(false, "click", "Square coords failed", { verified: false });
       return;
     }
 
@@ -326,11 +478,12 @@
       const toTarget = document.elementFromPoint(pTo.x, pTo.y) || board;
       dispatchPointerClick(toTarget, pTo.x, pTo.y);
       if (promotion) {
-        setTimeout(() => clickPromotionPiece(board, promotion), 90);
+        setTimeout(() => clickPromotionPiece(board, promotion, 6), 80);
+        verifyAndReport("click", 240, true);
+      } else {
+        verifyAndReport("click", 150, true);
       }
-      postResult(true, "click");
-      setTimeout(() => readAndPostBoard(true), 120);
-    }, 35);
+    }, 45);
   }
 
   window.addEventListener("message", (event) => {
@@ -338,7 +491,7 @@
     if (event.data?.source === "CHESS_ENGINE_REQUEST_SCAN") {
       readAndPostBoard(true);
     } else if (event.data?.source === "CHESS_ENGINE_DO_MOVE") {
-      executeMove(event.data.move, event.data.rank);
+      executeMove(event.data.move, event.data.rank, event.data.meta);
     }
   });
 

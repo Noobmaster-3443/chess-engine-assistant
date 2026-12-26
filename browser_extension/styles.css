@@ -188,6 +188,42 @@
   flex-shrink: 0;
 }
 
+#chess-engine-eval-badge .holo-dot.is-auto {
+  animation: ce-pulse 1.15s ease-in-out infinite;
+}
+
+@keyframes ce-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.45; transform: scale(0.85); }
+}
+
+#chess-engine-eval-badge .auto-pill {
+  font-family: 'Consolas', 'Segoe UI', monospace;
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.2px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  color: var(--ce-accent-text);
+  background: var(--ce-chip-bg);
+  border: 1px solid var(--ce-chip-border);
+  white-space: nowrap;
+}
+
+#chess-engine-eval-badge .auto-pill.state-delay,
+#chess-engine-eval-badge .auto-pill.state-moving,
+#chess-engine-eval-badge .auto-pill.state-verifying {
+  color: #fbbf24;
+  background: rgba(245, 158, 11, 0.16);
+  border-color: rgba(245, 158, 11, 0.42);
+}
+
+#chess-engine-eval-badge .auto-pill.state-stopped {
+  color: #fb7185;
+  background: rgba(244, 63, 94, 0.16);
+  border-color: rgba(244, 63, 94, 0.40);
+}
+
 #chess-engine-eval-badge .eval-score {
   font-family: 'Consolas', 'Segoe UI', monospace;
   font-weight: 800;

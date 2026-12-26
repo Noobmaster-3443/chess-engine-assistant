@@ -7,6 +7,16 @@ document.addEventListener("DOMContentLoaded", () => {
   const toggleEvalBar = document.getElementById("toggleEvalBar");
   const toggleBadge = document.getElementById("toggleBadge");
   const toggleQuickMove = document.getElementById("toggleQuickMove");
+  const toggleAutoPlay = document.getElementById("toggleAutoPlay");
+  const autoStateChip = document.getElementById("autoStateChip");
+  const autoOptionsBox = document.getElementById("autoOptionsBox");
+  const autoPlayMode = document.getElementById("autoPlayMode");
+  const autoPlayMinDepth = document.getElementById("autoPlayMinDepth");
+  const autoPlayMinDelay = document.getElementById("autoPlayMinDelay");
+  const autoPlayMaxDelay = document.getElementById("autoPlayMaxDelay");
+  const autoPlayMaxCpLoss = document.getElementById("autoPlayMaxCpLoss");
+  const autoCpLossWrap = document.getElementById("autoCpLossWrap");
+  let autoPollTimer = null;
   const engineSelect = document.getElementById("engineSelect");
   const activeEloTag = document.getElementById("activeEloTag");
   const turnMode = document.getElementById("turnMode");
@@ -134,6 +144,25 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   }
 
+  function updateAutoChip(autoOn, state, note) {
+    if (!autoStateChip) return;
+    const label = state || (autoOn ? "WAITING" : "OFF");
+    autoStateChip.textContent = note && autoOn ? `${label} · ${note}` : label;
+    autoStateChip.className = "auto-state-chip";
+    if (autoOn) autoStateChip.classList.add("is-on");
+    else if (label === "STOPPED") autoStateChip.classList.add("is-warn");
+    if (autoOptionsBox) autoOptionsBox.classList.toggle("is-disabled", !autoOn);
+    if (autoCpLossWrap && autoPlayMode) {
+      autoCpLossWrap.style.display = autoPlayMode.value === "human" ? "flex" : "none";
+    }
+    if (autoOn && !autoPollTimer) {
+      autoPollTimer = setInterval(refreshStatus, 900);
+    } else if (!autoOn && autoPollTimer) {
+      clearInterval(autoPollTimer);
+      autoPollTimer = null;
+    }
+  }
+
   function refreshStatus() {
     withActiveTab((tabId) => {
       chrome.tabs.sendMessage(tabId, { type: "GET_STATUS" }, (res) => {
@@ -152,6 +181,19 @@ document.addEventListener("DOMContentLoaded", () => {
         toggleEvalBar.checked = res.prefs.showEvalBar !== false;
         toggleBadge.checked = !!res.prefs.showBadge;
         if (toggleQuickMove) toggleQuickMove.checked = !!res.prefs.quickMove;
+        if (toggleAutoPlay) toggleAutoPlay.checked = !!res.prefs.autoPlay;
+        if (autoPlayMode && res.prefs.autoPlayMode) autoPlayMode.value = res.prefs.autoPlayMode;
+        if (autoPlayMinDepth && res.prefs.autoPlayMinDepth) autoPlayMinDepth.value = res.prefs.autoPlayMinDepth;
+        if (autoPlayMinDelay && typeof res.prefs.autoPlayMinDelay === "number") {
+          autoPlayMinDelay.value = (res.prefs.autoPlayMinDelay / 1000).toFixed(1);
+        }
+        if (autoPlayMaxDelay && typeof res.prefs.autoPlayMaxDelay === "number") {
+          autoPlayMaxDelay.value = (res.prefs.autoPlayMaxDelay / 1000).toFixed(1);
+        }
+        if (autoPlayMaxCpLoss && typeof res.prefs.autoPlayMaxCpLoss === "number") {
+          autoPlayMaxCpLoss.value = res.prefs.autoPlayMaxCpLoss;
+        }
+        updateAutoChip(!!res.prefs.autoPlay, res.autoState, res.autoStatusNote);
         turnMode.value = res.prefs.turnMode || "auto";
 
         const st = res.serverState || {};
@@ -191,19 +233,44 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   }
 
+  function buildAutoPlayPrefs() {
+    const minSec = Math.max(0.1, Math.min(10, parseFloat(autoPlayMinDelay?.value) || 0.6));
+    const maxSec = Math.max(minSec, Math.min(15, parseFloat(autoPlayMaxDelay?.value) || 1.8));
+    if (autoPlayMaxDelay && parseFloat(autoPlayMaxDelay.value) < minSec) {
+      autoPlayMaxDelay.value = minSec.toFixed(1);
+    }
+    return {
+      autoPlayMode: autoPlayMode ? autoPlayMode.value : "balanced",
+      autoPlayMinDepth: Math.max(1, Math.min(30, parseInt(autoPlayMinDepth?.value, 10) || 10)),
+      autoPlayMinDelay: Math.round(minSec * 1000),
+      autoPlayMaxDelay: Math.round(maxSec * 1000),
+      autoPlayMaxCpLoss: Math.max(0, Math.min(300, parseInt(autoPlayMaxCpLoss?.value, 10) || 40))
+    };
+  }
+
   function sendPrefs(extra = {}) {
     withActiveTab((tabId) => {
-      chrome.tabs.sendMessage(tabId, {
-        type: "UPDATE_PREFS",
-        prefs: {
-          enabled: toggleEnabled.checked,
-          showEvalBar: toggleEvalBar.checked,
-          showBadge: toggleBadge.checked,
-          quickMove: toggleQuickMove ? toggleQuickMove.checked : false,
-          turnMode: turnMode.value,
-          ...extra
+      chrome.tabs.sendMessage(
+        tabId,
+        {
+          type: "UPDATE_PREFS",
+          prefs: {
+            enabled: toggleEnabled.checked,
+            showEvalBar: toggleEvalBar.checked,
+            showBadge: toggleBadge.checked,
+            quickMove: toggleQuickMove ? toggleQuickMove.checked : false,
+            ...buildAutoPlayPrefs(),
+            turnMode: turnMode.value,
+            ...extra
+          }
+        },
+        (res) => {
+          if (res && typeof res.autoPlay === "boolean") {
+            if (toggleAutoPlay) toggleAutoPlay.checked = res.autoPlay;
+            updateAutoChip(res.autoPlay, res.autoState, "");
+          }
         }
-      });
+      );
     });
   }
 
@@ -211,6 +278,21 @@ document.addEventListener("DOMContentLoaded", () => {
   toggleEvalBar.addEventListener("change", () => sendPrefs());
   toggleBadge.addEventListener("change", () => sendPrefs());
   if (toggleQuickMove) toggleQuickMove.addEventListener("change", () => sendPrefs());
+  if (toggleAutoPlay) {
+    toggleAutoPlay.addEventListener("change", () => {
+      sendPrefs({ autoPlay: toggleAutoPlay.checked });
+    });
+  }
+  if (autoPlayMode) {
+    autoPlayMode.addEventListener("change", () => {
+      if (autoCpLossWrap) autoCpLossWrap.style.display = autoPlayMode.value === "human" ? "flex" : "none";
+      sendPrefs();
+    });
+  }
+  if (autoPlayMinDepth) autoPlayMinDepth.addEventListener("change", () => sendPrefs());
+  if (autoPlayMinDelay) autoPlayMinDelay.addEventListener("change", () => sendPrefs());
+  if (autoPlayMaxDelay) autoPlayMaxDelay.addEventListener("change", () => sendPrefs());
+  if (autoPlayMaxCpLoss) autoPlayMaxCpLoss.addEventListener("change", () => sendPrefs());
   turnMode.addEventListener("change", () => sendPrefs());
 
   themeButtons.forEach((btn) => {
