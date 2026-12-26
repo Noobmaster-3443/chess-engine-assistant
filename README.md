@@ -34,12 +34,14 @@ A local UCI chess engine manager (**Chess Engine Studio**) paired with a lightwe
 - **Quick Move (Keys `1`–`3`)**
   - Optional toggle in the extension popup to execute suggested line `#1`, `#2`, or `#3` with a single keypress.
   - Stale-arrow guard prevents moving right after a board update until fresh analysis arrives.
-- **Auto-Play System (Bot / Practice)** *(v1.8.0)*
-  - State machine (`OFF` → `WAITING_TURN` → `THINKING` → `DELAY` → `MOVING` → `VERIFYING` → `STOPPED`) with **OFF by default** on every fresh page load.
+- **Auto-Play System (Bot / Practice)** *(v1.9.0)*
+  - State machine (`OFF` → `WAITING_TURN` → `THINKING` → `DELAY` → `MOVING` → `VERIFYING` → `GAME_OVER` → `NEXT_GAME_WAIT` → `TRANSITIONING` → `STOPPED`) with **OFF by default** unless Persistent mode is enabled.
   - End-to-end `request_id` correlation + UCI `stop`/`isready`/`readyok` output suppression to eliminate stale `info`/`bestmove` leaks across positions.
-  - Supports **Balanced**, **Fast**, and **Human-like** modes (adaptive delay based on eval gap + optional MultiPV weighted pick within `Max CP Loss`).
+  - **Realistic Time Control Profiles:** **Bullet**, **Blitz**, **Rapid**, **Fast**, and **Custom** with game-phase pacing (opening / middlegame / endgame), bell-curve jitter, eval-gap complexity scaling, occasional deep-think pauses, and clock-aware time-scramble speedup.
+  - Optional MultiPV weighted move selection within `Max CP Loss`.
+  - **Persistent Auto-Play:** keeps Auto-Play armed across page reloads, game ends, brief disconnects, and board transitions (explicit `Esc` / `Alt+A` turns it off).
+  - **Auto Next Game:** automatically clicks **New Game** or **Rematch** after a configurable delay with a `Max Games` safety cap (`0 = unlimited`) and one automatic retry.
   - Post-move FEN verification with one automatic retry, promotion polling, and `playingAs`/`gameOver` detection.
-  - Safety hotkeys & guards: **`Esc`** panic stop (only intercepted while Auto-Play is active), **`Alt+A`** quick toggle (respects custom slot keybinds), and auto-stop on game over, WebSocket disconnect, board loss, tab switch (`visibilitychange`), or 2 failed move attempts.
   - *Note: Intended for playing against bots, practice modes, and test boards.*
 - **Easy Launch (Standalone `.exe` or Script)**
   - Run `ChessEngineStudio.exe` directly with one click (no terminal required), or build it anytime with `build_exe.bat`.
@@ -91,7 +93,7 @@ A local UCI chess engine manager (**Chess Engine Studio**) paired with a lightwe
 ```text
 chess-engine-assistant/
 ├── browser_extension/              # Chrome/Edge MV3 extension for Chess.com
-│   ├── manifest.json               # Extension manifest (v1.8.0)
+│   ├── manifest.json               # Extension manifest (v1.9.0)
 │   ├── content.js                  # WebSocket client, overlay, Quick Move, Auto-Play & toast
 │   ├── page_bridge.js              # MAIN-world board/FEN reader & move executor
 │   ├── popup.html                  # Extension popup UI (4 themes, Auto-Play, quick slots)
@@ -146,12 +148,14 @@ chess-engine-assistant/
 - **Quick Move (กดปุ่ม `1`–`3` เพื่อเดินไว)**
   - เปิดสวิตช์ใน Popup แล้วกดปุ่ม `1`, `2`, หรือ `3` เพื่อเดินตามเส้นแนะนำได้ทันที
   - มีระบบกัน *stale arrow* ไม่ให้เดินตาเก่าหลังกระดานเพิ่งเปลี่ยนจนกว่าผลวิเคราะห์ใหม่จะมา
-- **ระบบเล่นอัตโนมัติ Auto-Play (สำหรับบอท / ฝึกซ้อม)** *(v1.8.0)*
-  - ควบคุมด้วย State Machine (`OFF` → `WAITING_TURN` → `THINKING` → `DELAY` → `MOVING` → `VERIFYING` → `STOPPED`) และ **ปิดเป็นค่าเริ่มต้น (OFF)** ทุกครั้งที่เปิดหรือรีเฟรชหน้าใหม่
+- **ระบบเล่นอัตโนมัติ Auto-Play (สำหรับบอท / ฝึกซ้อม)** *(v1.9.0)*
+  - ควบคุมด้วย State Machine (`OFF` → `WAITING_TURN` → `THINKING` → `DELAY` → `MOVING` → `VERIFYING` → `GAME_OVER` → `NEXT_GAME_WAIT` → `TRANSITIONING` → `STOPPED`) และ **ปิดเป็นค่าเริ่มต้น** เว้นแต่เปิดโหมด Persistent
   - ใช้ `request_id` เชื่อมต่อระหว่างส่วนขยายกับเซิร์ฟเวอร์ พร้อมกลไก `stop`/`isready`/`readyok` ตัดผลวิเคราะห์เก่าที่ค้างอยู่ทิ้งทั้งหมด
-  - มี 3 โหมด: **Balanced**, **Fast**, และ **Human-like** (ปรับเวลาคิดตามความต่างคะแนน + สุ่มเลือกตาจาก MultiPV ได้ภายใน `Max CP Loss`)
+  - **โปรไฟล์เวลาคิดสมจริง:** **Bullet**, **Blitz**, **Rapid**, **Fast** และ **Custom** ปรับเวลาตามช่วงเกม (opening / middlegame / endgame), สุ่มแบบโค้งระฆัง, คูณตามความซับซ้อนของคะแนน, มีจังหวะหยุดคิดนานเป็นบางครั้ง และเร่งความเร็วอัตโนมัติเมื่อเวลาบนนาฬิกาเหลือน้อย
+  - รองรับการสุ่มเลือกตาจาก MultiPV ภายใน `Max CP Loss`
+  - **Persistent Auto-Play (เปิดค้างข้ามเกม):** จำสถานะข้ามการรีเฟรชหน้าและจบเกม (พักรอเกมใหม่แทนการปิด) โดยกด **`Esc`** หรือ **`Alt+A`** เพื่อปิดถาวรได้ทันที
+  - **Auto Next Game:** กดปุ่ม **New Game** หรือ **Rematch** อัตโนมัติหลังจบเกม ตั้งเวลาหน่วง (`Delay`) และจำนวนเกมสูงสุด (`Max Games`, `0 = ไม่จำกัด`) พร้อม retry 1 ครั้ง
   - ตรวจสอบ FEN หลังเดินจริงพร้อม retry อัตโนมัติ 1 ครั้ง, รองรับ Promotion polling, และตรวจจับ `playingAs`/`gameOver`
-  - คีย์ลัดและระบบตัดฉุกเฉิน: **`Esc`** หยุดฉุกเฉิน (ดักจับเฉพาะตอนเปิด Auto-Play), **`Alt+A`** สลับเปิด/ปิด (ไม่ทับ keybind ของ slot ที่ตั้งไว้), และหยุดอัตโนมัติเมื่อจบเกม, WebSocket หลุด, ไม่พบกระดาน, สลับแท็บ (`visibilitychange`), หรือเดินไม่สำเร็จติดกัน 2 ครั้ง
   - *หมายเหตุ: แนะนำให้ใช้กับการเล่นกับบอท, โหมดฝึกซ้อม และกระดานทดสอบเท่านั้น*
 - **เปิดใช้งานง่ายด้วยไฟล์ `.exe` เดียว**
   - เปิดผ่าน **`ChessEngineStudio.exe`** ได้ทันทีโดยไม่ต้องเปิด Terminal (สร้างใหม่ได้ทุกเมื่อด้วย `build_exe.bat`)
@@ -203,7 +207,7 @@ chess-engine-assistant/
 ```text
 chess-engine-assistant/
 ├── browser_extension/              # ส่วนขยาย Chrome/Edge (MV3) สำหรับ Chess.com
-│   ├── manifest.json               # ไฟล์ตั้งค่าส่วนขยาย (v1.8.0)
+│   ├── manifest.json               # ไฟล์ตั้งค่าส่วนขยาย (v1.9.0)
 │   ├── content.js                  # ตัวเชื่อม WebSocket, วาดลูกศร, Quick Move, Auto-Play & Toast
 │   ├── page_bridge.js              # ตัวอ่านกระดาน/FEN และตัวเดินหมาก (MAIN world)
 │   ├── popup.html                  # หน้าตา Popup (4 ธีม, Auto-Play, Quick Slots)

@@ -4,6 +4,7 @@
   let lastPostedFlipped = null;
   let lastPostedGameOver = null;
   let lastPostedPlayingAs = null;
+  let lastPostedClockBucket = null;
 
   function collectElements(root, out = []) {
     if (!root || !root.querySelectorAll) return out;
@@ -196,6 +197,158 @@
     return domRes?.fen || null;
   }
 
+  function parseClockText(text) {
+    if (!text || typeof text !== "string") return null;
+    const cleaned = text.trim();
+    const m = cleaned.match(/(\d+):(\d{2})(?::(\d{2}))?(?:\.(\d))?/);
+    if (!m) return null;
+    if (m[3] !== undefined) {
+      return parseInt(m[1], 10) * 3600 + parseInt(m[2], 10) * 60 + parseInt(m[3], 10);
+    }
+    const mins = parseInt(m[1], 10);
+    const secs = parseInt(m[2], 10);
+    const dec = m[4] ? parseInt(m[4], 10) / 10 : 0;
+    return mins * 60 + secs + dec;
+  }
+
+  function readPlayerClockSeconds() {
+    const selectors = [
+      "#board-layout-player-bottom .clock-time-monospace",
+      ".board-layout-player-bottom .clock-time-monospace",
+      "#board-layout-player-bottom [data-cy*='clock']",
+      ".clock-bottom .clock-time-monospace",
+      ".clock-bottom",
+      "[data-cy='clock-bottom']",
+      ".player-bottom .clock-time-monospace"
+    ];
+    for (const sel of selectors) {
+      const el = document.querySelector(sel);
+      if (!el) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width < 10 || r.height < 10) continue;
+      const parsed = parseClockText(el.textContent || "");
+      if (parsed !== null && Number.isFinite(parsed)) {
+        return parsed;
+      }
+    }
+    return null;
+  }
+
+  function clockBucket(sec) {
+    if (sec === null || !Number.isFinite(sec)) return null;
+    if (sec < 15) return Math.floor(sec); // precise under 15s for time scramble
+    if (sec < 60) return Math.floor(sec / 5) * 5;
+    return Math.floor(sec / 15) * 15;
+  }
+
+  function isElementVisibleAndEnabled(el) {
+    if (!el || el.disabled) return false;
+    if (el.getAttribute?.("aria-disabled") === "true") return false;
+    const r = el.getBoundingClientRect();
+    if (r.width < 12 || r.height < 12) return false;
+    const style = window.getComputedStyle(el);
+    if (style.display === "none" || style.visibility === "hidden" || parseFloat(style.opacity || "1") <= 0.05) {
+      return false;
+    }
+    return true;
+  }
+
+  function clickNextGameButton(preference = "new", attemptId = null) {
+    const postRes = (ok, label = "", error = "") => {
+      window.postMessage(
+        {
+          source: "CHESS_ENGINE_NEXT_GAME_RESULT",
+          ok,
+          label,
+          preference,
+          attemptId,
+          error
+        },
+        "*"
+      );
+    };
+
+    const scopes = [
+      document.querySelector(".game-over-modal-container, .game-over-modal-content, [data-cy='game-over-modal']"),
+      document.querySelector(".game-over-buttons-component, .game-over-header-component"),
+      document.querySelector("#board-layout-sidebar, .board-layout-sidebar"),
+      document
+    ].filter(Boolean);
+
+    const denyRe = /\b(review|analysis|share|close|dismiss|report|cancel|decline|draw|resign|abort|settings|hint|flip|lesson|puzzle|coach)\b/i;
+    const rematchPatterns = [
+      /rematch/i,
+      /play again/i,
+      /try again/i,
+      /\bretry\b/i,
+      /เล่นอีกครั้ง/,
+      /ท้าซ้ำ/
+    ];
+    const newGamePatterns = [
+      /new game/i,
+      /next game/i,
+      /new\s*\d/i,
+      /\bnew\b/i,
+      /next bot/i,
+      /\bnext\b/i,
+      /play\s*now/i,
+      /เกมใหม่/,
+      /เกมต่อไป/
+    ];
+
+    const preferredLists =
+      preference === "rematch"
+        ? [rematchPatterns, newGamePatterns]
+        : [newGamePatterns, rematchPatterns];
+
+    const preferredDataCy =
+      preference === "rematch"
+        ? ["[data-cy*='rematch']", "[data-cy*='play-again']", "[data-cy*='new-game']", "[data-cy*='next']"]
+        : ["[data-cy*='new-game']", "[data-cy*='next']", "[data-cy*='rematch']", "[data-cy*='play-again']"];
+
+    // 1. Direct data-cy selectors inside modal/sidebar first
+    for (const scope of scopes) {
+      for (const sel of preferredDataCy) {
+        const candidates = scope.querySelectorAll(sel);
+        for (const el of candidates) {
+          if (!isElementVisibleAndEnabled(el)) continue;
+          const label = (el.textContent || el.getAttribute("aria-label") || sel).trim();
+          if (denyRe.test(label)) continue;
+          try {
+            el.click();
+            postRes(true, label.slice(0, 40));
+            return;
+          } catch (e) {}
+        }
+      }
+    }
+
+    // 2. Text / aria-label matching on visible buttons
+    for (const patterns of preferredLists) {
+      for (const scope of scopes) {
+        const buttons = scope.querySelectorAll("button, a[role='button'], [role='button']");
+        for (const btn of buttons) {
+          if (!isElementVisibleAndEnabled(btn)) continue;
+          const text = (btn.textContent || "").replace(/\s+/g, " ").trim();
+          const aria = (btn.getAttribute?.("aria-label") || "").trim();
+          const combined = `${text} ${aria}`.trim();
+          if (!combined || denyRe.test(combined)) continue;
+          if (patterns.some((re) => re.test(combined))) {
+            try {
+              const r = btn.getBoundingClientRect();
+              dispatchPointerClick(btn, r.left + r.width / 2, r.top + r.height / 2);
+              btn.click();
+              postRes(true, (text || aria).slice(0, 40));
+              return;
+            } catch (e) {}
+          }
+        }
+      }
+    }
+
+    postRes(false, "", "Next game button not found");
+  }
+
   function readAndPostBoard(force = false) {
     const board = findMainBoard();
     if (!board) {
@@ -203,12 +356,14 @@
         lastPostedFen = "__NONE__";
         lastPostedGameOver = false;
         lastPostedPlayingAs = null;
+        lastPostedClockBucket = null;
         window.postMessage(
           {
             source: "CHESS_ENGINE_BRIDGE",
             fen: null,
             gameOver: false,
             playingAs: null,
+            clockSec: null,
             status: "ไม่พบกระดานหมากรุกในหน้านี้"
           },
           "*"
@@ -218,6 +373,8 @@
     }
 
     const gameOver = detectGameOver(board);
+    const clockSec = readPlayerClockSeconds();
+    const clkBkt = clockBucket(clockSec);
 
     if (board.game && typeof board.game.getFEN === "function") {
       try {
@@ -240,7 +397,8 @@
             fen === lastPostedFen &&
             flipped === lastPostedFlipped &&
             gameOver === lastPostedGameOver &&
-            playingAs === lastPostedPlayingAs
+            playingAs === lastPostedPlayingAs &&
+            clkBkt === lastPostedClockBucket
           ) {
             return;
           }
@@ -248,6 +406,7 @@
           lastPostedFlipped = flipped;
           lastPostedGameOver = gameOver;
           lastPostedPlayingAs = playingAs;
+          lastPostedClockBucket = clkBkt;
 
           window.postMessage(
             {
@@ -256,6 +415,7 @@
               flipped,
               playingAs,
               gameOver,
+              clockSec,
               status: gameOver
                 ? "จบเกมแล้ว"
                 : `อ่านกระดานสำเร็จ (ตา${turn === "w" ? "ขาว" : "ดำ"})`
@@ -275,12 +435,14 @@
         domRes.fen !== lastPostedFen ||
         domRes.flipped !== lastPostedFlipped ||
         gameOver !== lastPostedGameOver ||
-        playingAs !== lastPostedPlayingAs)
+        playingAs !== lastPostedPlayingAs ||
+        clkBkt !== lastPostedClockBucket)
     ) {
       lastPostedFen = domRes.fen;
       lastPostedFlipped = domRes.flipped;
       lastPostedGameOver = gameOver;
       lastPostedPlayingAs = playingAs;
+      lastPostedClockBucket = clkBkt;
       window.postMessage(
         {
           source: "CHESS_ENGINE_BRIDGE",
@@ -288,6 +450,7 @@
           flipped: !!domRes.flipped,
           playingAs,
           gameOver,
+          clockSec,
           status: gameOver ? "จบเกมแล้ว" : domRes.status
         },
         "*"
@@ -492,6 +655,8 @@
       readAndPostBoard(true);
     } else if (event.data?.source === "CHESS_ENGINE_DO_MOVE") {
       executeMove(event.data.move, event.data.rank, event.data.meta);
+    } else if (event.data?.source === "CHESS_ENGINE_NEXT_GAME") {
+      clickNextGameButton(event.data.preference || "new", event.data.attemptId);
     }
   });
 
