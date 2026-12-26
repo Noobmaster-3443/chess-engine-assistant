@@ -12,6 +12,7 @@ import websockets
 
 from engine_manager import (
     ConfigStore,
+    StockfishEvalSnapshot,
     UCIEngineManager,
     prettify_engine_name,
     probe_uci_engine_sync,
@@ -191,6 +192,7 @@ class EngineStudioApp:
         self.loop = asyncio.new_event_loop()
         self.engine_mgr = UCIEngineManager(self.config, on_log=self.log)
         self.engine_mgr.on_analysis_callback = self.broadcast_analysis
+        self.eval_snapshot = StockfishEvalSnapshot(self.config, on_log=self.log)
         self.server = None
         self.log_visible = False
         self.log_buffer: List[str] = []
@@ -286,6 +288,8 @@ class EngineStudioApp:
             multipv = data.get("multipv")
             request_id = data.get("request_id")
             if fen:
+                if self.mobile_remote.running:
+                    self.eval_snapshot.schedule(fen)
                 await self.engine_mgr.analyze_fen(
                     fen,
                     depth=depth,
@@ -297,6 +301,9 @@ class EngineStudioApp:
             payload = data.get("state")
             if isinstance(payload, dict):
                 self.ext_state = payload
+                ext_fen = payload.get("fen")
+                if ext_fen and self.mobile_remote.running:
+                    self.eval_snapshot.schedule(str(ext_fen))
 
         elif msg_type == "stop":
             await self.engine_mgr.stop_search()
@@ -803,6 +810,12 @@ class EngineStudioApp:
 
     def _build_mobile_state(self) -> Dict[str, Any]:
         active = self.config.get_active_engine()
+        current_fen = self.engine_mgr.last_fen or self.ext_state.get("fen")
+        if current_fen and self.mobile_remote.running:
+            try:
+                self.loop.call_soon_threadsafe(self.eval_snapshot.schedule, str(current_fen))
+            except RuntimeError:
+                pass
         return {
             "ext_connected": len(self.clients) > 0,
             "active_engine_id": self.config.data.get("active_engine_id"),
@@ -817,6 +830,7 @@ class EngineStudioApp:
             },
             "keybinds": self.config.get_keybinds(),
             "last_analysis": self.last_analysis_line,
+            "eval_snapshot": self.eval_snapshot.get_public_state(),
             "ext": self.ext_state,
         }
 
@@ -2640,12 +2654,19 @@ class EngineStudioApp:
         if hasattr(self, "root"):
             self.root.after(0, _append)
 
+    async def _shutdown_all_engines(self):
+        await asyncio.gather(
+            self.engine_mgr.shutdown(),
+            self.eval_snapshot.shutdown(),
+            return_exceptions=True,
+        )
+
     def _on_close(self):
         self.hotkey_mgr.stop()
         self.mobile_remote.stop()
-        fut = asyncio.run_coroutine_threadsafe(self.engine_mgr.shutdown(), self.loop)
+        fut = asyncio.run_coroutine_threadsafe(self._shutdown_all_engines(), self.loop)
         try:
-            fut.result(timeout=2.0)
+            fut.result(timeout=2.5)
         except Exception:
             pass
         self.loop.call_soon_threadsafe(self.loop.stop)
