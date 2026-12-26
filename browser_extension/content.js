@@ -457,10 +457,81 @@
     nextGameCountdownEnd = 0;
   }
 
+  let extStatePushTimer = null;
+
+  function pushExtStateToServer(immediate = false) {
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    const sendNow = () => {
+      extStatePushTimer = null;
+      if (!ws || ws.readyState !== WebSocket.OPEN) return;
+      ws.send(
+        JSON.stringify({
+          type: "ext_state",
+          state: {
+            boardStatus,
+            prefs: userPrefs,
+            lines: currentLines.slice(0, 3),
+            autoState,
+            autoStatusNote,
+            gamesPlayedCount,
+            clockSec: lastBridgeClockSec,
+            gameOver: lastBridgeGameOver
+          }
+        })
+      );
+    };
+    if (immediate) {
+      if (extStatePushTimer) clearTimeout(extStatePushTimer);
+      sendNow();
+      return;
+    }
+    if (extStatePushTimer) return;
+    extStatePushTimer = setTimeout(sendNow, 180);
+  }
+
+  function applyPrefsUpdate(incoming, sourceLabel = "Popup") {
+    const { autoPlay: incomingAutoPlay, ...restPrefs } = incoming || {};
+    const prevNext = userPrefs.autoNextGame;
+    Object.assign(userPrefs, restPrefs);
+    if (userPrefs.autoPlayMode) {
+      userPrefs.autoPlayMode = normalizeAutoMode(userPrefs.autoPlayMode);
+    }
+    if (!prevNext && userPrefs.autoNextGame) {
+      gamesPlayedCount = 0;
+      nextGameRetryCount = 0;
+      if (lastBridgeGameOver && userPrefs.autoPlay) {
+        handleGameOverTransition("Game Over");
+      }
+    }
+    if (typeof incomingAutoPlay === "boolean" && incomingAutoPlay !== userPrefs.autoPlay) {
+      setAutoPlayEnabled(incomingAutoPlay, sourceLabel);
+    }
+    chrome.storage.local.set(getPersistablePrefs());
+    syncElementThemes();
+    updateVisibilityStates();
+    if (!userPrefs.enabled) {
+      clearOverlay();
+    } else {
+      renderOverlay(currentLines);
+    }
+    if (userPrefs.showEvalBar) {
+      renderEvalBar(currentLines);
+    }
+    if (userPrefs.showBadge || userPrefs.autoPlay) {
+      const activeEng = serverState?.engines?.find((e) => e.id === serverState.active_engine_id);
+      renderBadge(currentLines, activeEng);
+    }
+    if (userPrefs.enabled || userPrefs.showEvalBar || userPrefs.showBadge || userPrefs.autoPlay) {
+      requestBridgeScan(true);
+    }
+    pushExtStateToServer(true);
+  }
+
   function setAutoState(nextState, note = "") {
     autoState = nextState;
     autoStatusNote = note;
     refreshBadgeState();
+    pushExtStateToServer(false);
   }
 
   function refreshBadgeState() {
@@ -897,6 +968,7 @@
         setAutoState(lastBridgeGameOver ? "GAME_OVER" : "WAITING_TURN", "");
       }
       ws.send(JSON.stringify({ type: "get_state" }));
+      pushExtStateToServer(true);
       lastSentFen = "";
       requestBridgeScan(true);
     };
@@ -929,6 +1001,20 @@
         } else if (msg.type === "force_rescan") {
           lastSentFen = "";
           requestBridgeScan(true);
+        } else if (msg.type === "remote_command") {
+          const cmd = msg.command || {};
+          if (cmd.type === "update_prefs" && cmd.prefs) {
+            applyPrefsUpdate(cmd.prefs, "Remote");
+          } else if (cmd.type === "set_auto_play") {
+            setAutoPlayEnabled(!!cmd.enabled, "Remote");
+            pushExtStateToServer(true);
+          } else if (cmd.type === "stop_auto_play") {
+            stopAutoPlay("หยุด Auto-Play จากมือถือ", "Remote", "STOPPED", true);
+            pushExtStateToServer(true);
+          } else if (cmd.type === "force_analyze") {
+            requestBridgeScan(true);
+            pushExtStateToServer(true);
+          }
         } else if (msg.type === "analysis") {
           // Ignore stale analysis responses belonging to an earlier request_id
           if (msg.request_id && activeRequestId && msg.request_id !== activeRequestId) {
@@ -940,6 +1026,7 @@
           renderEvalBar(currentLines);
           renderBadge(currentLines, msg.engine);
           evaluateAutoPlayCandidate(msg);
+          pushExtStateToServer(false);
         }
       } catch (e) {}
     };
@@ -1790,40 +1877,7 @@
     }
 
     if (msg.type === "UPDATE_PREFS") {
-      const { autoPlay: incomingAutoPlay, ...restPrefs } = msg.prefs || {};
-      const prevNext = userPrefs.autoNextGame;
-      Object.assign(userPrefs, restPrefs);
-      if (userPrefs.autoPlayMode) {
-        userPrefs.autoPlayMode = normalizeAutoMode(userPrefs.autoPlayMode);
-      }
-      if (!prevNext && userPrefs.autoNextGame) {
-        gamesPlayedCount = 0;
-        nextGameRetryCount = 0;
-        if (lastBridgeGameOver && userPrefs.autoPlay) {
-          handleGameOverTransition("Game Over");
-        }
-      }
-      if (typeof incomingAutoPlay === "boolean" && incomingAutoPlay !== userPrefs.autoPlay) {
-        setAutoPlayEnabled(incomingAutoPlay, "Popup");
-      }
-      chrome.storage.local.set(getPersistablePrefs());
-      syncElementThemes();
-      updateVisibilityStates();
-      if (!userPrefs.enabled) {
-        clearOverlay();
-      } else {
-        renderOverlay(currentLines);
-      }
-      if (userPrefs.showEvalBar) {
-        renderEvalBar(currentLines);
-      }
-      if (userPrefs.showBadge || userPrefs.autoPlay) {
-        const activeEng = serverState?.engines?.find((e) => e.id === serverState.active_engine_id);
-        renderBadge(currentLines, activeEng);
-      }
-      if (userPrefs.enabled || userPrefs.showEvalBar || userPrefs.showBadge || userPrefs.autoPlay) {
-        requestBridgeScan(true);
-      }
+      applyPrefsUpdate(msg.prefs || {}, "Popup");
       sendResponse({ ok: true, autoPlay: userPrefs.autoPlay, autoState });
       return true;
     }

@@ -17,6 +17,7 @@ from engine_manager import (
     probe_uci_engine_sync,
 )
 from hotkey_manager import GlobalHotkeyManager, parse_hotkey_combo
+from mobile_remote import MobileRemoteServer, generate_pin
 
 
 # ---------------------------------------------------------
@@ -212,10 +213,26 @@ class EngineStudioApp:
         self._toast_hide_job: Optional[str] = None
         self._toast_frame: Optional[tk.Frame] = None
         self._keybind_recording = False
+        self.ext_state: Dict[str, Any] = {}
+        self.last_analysis_line: Optional[Dict[str, Any]] = None
 
         # Global OS-level hotkey listener (Windows RegisterHotKey)
         self.hotkey_mgr = GlobalHotkeyManager(
             on_trigger=self._on_global_hotkey,
+            on_log=self.log,
+        )
+
+        # LAN Mobile Remote HTTP server (started on demand from UI)
+        settings = self.config.data.setdefault("settings", {})
+        remote_port = int(settings.get("remote_port", 8766))
+        remote_pin = str(settings.get("remote_pin", "")).strip() or generate_pin()
+        settings["remote_port"] = remote_port
+        settings["remote_pin"] = remote_pin
+        self.mobile_remote = MobileRemoteServer(
+            port=remote_port,
+            pin=remote_pin,
+            get_state=self._build_mobile_state,
+            on_command=self._handle_mobile_command,
             on_log=self.log,
         )
 
@@ -275,6 +292,11 @@ class EngineStudioApp:
                     multipv=multipv,
                     request_id=request_id,
                 )
+
+        elif msg_type == "ext_state":
+            payload = data.get("state")
+            if isinstance(payload, dict):
+                self.ext_state = payload
 
         elif msg_type == "stop":
             await self.engine_mgr.stop_search()
@@ -779,11 +801,228 @@ class EngineStudioApp:
             pady=6,
         ).pack(side="right")
 
+    def _build_mobile_state(self) -> Dict[str, Any]:
+        active = self.config.get_active_engine()
+        return {
+            "ext_connected": len(self.clients) > 0,
+            "active_engine_id": self.config.data.get("active_engine_id"),
+            "active_engine_name": active.get("name", "-") if active else "-",
+            "engines": [
+                {"id": e.get("id"), "name": e.get("name"), "elo": e.get("elo")}
+                for e in self.config.data.get("engines", [])
+            ],
+            "settings": {
+                **self.config.data.get("settings", {}),
+                "theme": self.theme_key,
+            },
+            "keybinds": self.config.get_keybinds(),
+            "last_analysis": self.last_analysis_line,
+            "ext": self.ext_state,
+        }
+
+    def _handle_mobile_command(self, data: Dict[str, Any]) -> Dict[str, Any]:
+        if not isinstance(data, dict):
+            return {"ok": False, "error": "invalid_payload"}
+        cmd_type = str(data.get("type", "")).strip()
+
+        if cmd_type in ("select_engine", "update_settings"):
+            asyncio.run_coroutine_threadsafe(
+                self._handle_message(None, json.dumps(data)),
+                self.loop,
+            )
+            return {"ok": True}
+
+        if cmd_type in ("update_prefs", "set_auto_play", "stop_auto_play", "force_analyze"):
+            relay = {"type": "remote_command", "command": data}
+            asyncio.run_coroutine_threadsafe(self._broadcast(relay), self.loop)
+            return {"ok": True}
+
+        return {"ok": False, "error": "unknown_command"}
+
+    def _open_mobile_remote_dialog(self):
+        t = self.t
+        dlg = tk.Toplevel(self.root)
+        dlg.title("Mobile Remote Control")
+        dlg.geometry("460x310")
+        dlg.resizable(False, False)
+        dlg.configure(bg=t["bg_panel"])
+        dlg.transient(self.root)
+        dlg.grab_set()
+
+        header = tk.Frame(dlg, bg=t["bg_panel"])
+        header.pack(fill="x", padx=18, pady=(16, 8))
+        tk.Label(
+            header,
+            text="📱  Mobile Remote Control",
+            bg=t["bg_panel"],
+            fg=t["text_main"],
+            font=("Segoe UI", 12, "bold"),
+        ).pack(side="left")
+
+        status_lbl = tk.Label(
+            header,
+            text="",
+            bg=t["bg_panel"],
+            fg=t["accent"],
+            font=("Segoe UI", 9, "bold"),
+        )
+        status_lbl.pack(side="right")
+
+        tk.Label(
+            dlg,
+            text="เปิด URL ด้านล่างจากมือถือที่ต่อ Wi-Fi เดียวกัน เพื่อควบคุมส่วนขยายแบบเรียลไทม์",
+            bg=t["bg_panel"],
+            fg=t["text_sub"],
+            font=("Segoe UI", 9),
+            wraplength=420,
+            justify="left",
+        ).pack(fill="x", padx=18, pady=(0, 10))
+
+        card = tk.Frame(
+            dlg,
+            bg=t["bg_card"],
+            highlightthickness=1,
+            highlightbackground=t["border_subtle"],
+        )
+        card.pack(fill="x", padx=18, pady=(0, 12))
+
+        url_var = tk.StringVar()
+        pin_var = tk.StringVar()
+
+        tk.Label(
+            card,
+            text="URL (รวม PIN แล้ว)",
+            bg=t["bg_card"],
+            fg=t["text_muted"],
+            font=("Segoe UI", 8, "bold"),
+        ).pack(anchor="w", padx=12, pady=(10, 2))
+        url_entry = tk.Entry(
+            card,
+            textvariable=url_var,
+            state="readonly",
+            readonlybackground=t["bg_input"],
+            fg=t["text_main"],
+            relief="flat",
+            font=("Consolas", 9),
+        )
+        url_entry.pack(fill="x", padx=12, pady=(0, 8))
+
+        pin_row = tk.Frame(card, bg=t["bg_card"])
+        pin_row.pack(fill="x", padx=12, pady=(0, 12))
+        tk.Label(
+            pin_row,
+            text="PIN:",
+            bg=t["bg_card"],
+            fg=t["text_sub"],
+            font=("Segoe UI", 9, "bold"),
+        ).pack(side="left")
+        tk.Label(
+            pin_row,
+            textvariable=pin_var,
+            bg=t["bg_card"],
+            fg=t["accent"],
+            font=("Consolas", 13, "bold"),
+        ).pack(side="left", padx=(6, 0))
+
+        def _refresh_dialog():
+            is_on = self.mobile_remote.running
+            status_lbl.config(
+                text="● เปิดอยู่" if is_on else "● ปิดอยู่",
+                fg=t["accent"] if is_on else t["text_muted"],
+            )
+            toggle_btn.config(
+                text="หยุด Remote Server" if is_on else "เปิดใช้งาน Remote Server",
+                bg=t["danger"] if is_on else t["accent"],
+                fg="#ffffff" if is_on else t["accent_fg"],
+            )
+            url_var.set(self.mobile_remote.get_url())
+            pin_var.set(self.mobile_remote.pin)
+
+        def _toggle_remote():
+            if self.mobile_remote.running:
+                self.mobile_remote.stop()
+            else:
+                ok = self.mobile_remote.start()
+                if not ok:
+                    messagebox.showerror(
+                        "Mobile Remote",
+                        f"ไม่สามารถเปิดพอร์ต {self.mobile_remote.port} ได้",
+                        parent=dlg,
+                    )
+            _refresh_dialog()
+
+        def _copy_url():
+            self.root.clipboard_clear()
+            self.root.clipboard_append(self.mobile_remote.get_url())
+            self._show_toast("คัดลอกลิงก์ Mobile Remote แล้ว")
+
+        def _regen_pin():
+            new_pin = self.mobile_remote.regenerate_pin()
+            self.config.data.setdefault("settings", {})["remote_pin"] = new_pin
+            self.config.save()
+            _refresh_dialog()
+            self._show_toast("เปลี่ยน PIN ใหม่แล้ว")
+
+        btn_row = tk.Frame(dlg, bg=t["bg_panel"])
+        btn_row.pack(fill="x", padx=18, pady=(0, 8))
+
+        toggle_btn = self._make_btn(
+            btn_row,
+            text="เปิดใช้งาน Remote Server",
+            command=_toggle_remote,
+            bg=t["accent"],
+            fg=t["accent_fg"],
+            hover_bg=t["accent_hover"],
+            padx=12,
+            pady=6,
+            font=("Segoe UI", 9, "bold"),
+        )
+        toggle_btn.pack(side="left")
+
+        self._make_btn(
+            btn_row,
+            text="คัดลอกลิงก์",
+            command=_copy_url,
+            bg=t["bg_card"],
+            fg=t["text_main"],
+            hover_bg=t["bg_card_hover"],
+            border_color=t["border_subtle"],
+            padx=10,
+            pady=6,
+            font=("Segoe UI", 9, "bold"),
+        ).pack(side="right")
+
+        self._make_btn(
+            btn_row,
+            text="เปลี่ยน PIN",
+            command=_regen_pin,
+            bg=t["bg_card"],
+            fg=t["text_sub"],
+            hover_bg=t["bg_card_hover"],
+            border_color=t["border_subtle"],
+            padx=10,
+            pady=6,
+            font=("Segoe UI", 9),
+        ).pack(side="right", padx=(0, 6))
+
+        tk.Label(
+            dlg,
+            text="หมายเหตุ: หากมือถือเปิดไม่ได้ ให้ตรวจสอบ Windows Firewall (อนุญาตพอร์ต 8766 ใน Private Network)",
+            bg=t["bg_panel"],
+            fg=t["text_muted"],
+            font=("Segoe UI", 8),
+            wraplength=420,
+            justify="left",
+        ).pack(fill="x", padx=18, pady=(4, 0))
+
+        _refresh_dialog()
+
     async def broadcast_analysis(self, payload: dict):
         await self._broadcast(payload)
         lines = payload.get("lines", [])
         top = lines[0] if lines else None
         if top:
+            self.last_analysis_line = top
             score_str = (
                 f"M{top['score']}"
                 if top["score_type"] == "mate"
@@ -995,6 +1234,7 @@ class EngineStudioApp:
 
         view_menu = tk.Menu(menubar, **menu_opts)
         view_menu.add_command(label="⌨ ตั้งค่า Keybinds (Engine Slots)...", command=self._open_keybinds_dialog)
+        view_menu.add_command(label="📱 Mobile Remote Control...", command=self._open_mobile_remote_dialog)
         view_menu.add_separator()
         view_menu.add_command(label="แสดง / ซ่อน Log", command=self._toggle_log)
         view_menu.add_command(label="สแกนค่า UCI ของเอนจินใหม่", command=self._reprobe_selected_engine)
@@ -1082,6 +1322,19 @@ class EngineStudioApp:
         )
         theme_combo.pack(side="left")
         theme_combo.bind("<<ComboboxSelected>>", self._on_theme_combo_change)
+
+        self._make_btn(
+            header_right,
+            text="📱 Remote",
+            command=self._open_mobile_remote_dialog,
+            bg=t["bg_card"],
+            fg=t["text_main"],
+            hover_bg=t["bg_card_hover"],
+            border_color=t["border_subtle"],
+            padx=9,
+            pady=4,
+            font=("Segoe UI", 8, "bold"),
+        ).pack(side="left", padx=(0, 6))
 
         self._make_btn(
             header_right,
@@ -2389,6 +2642,7 @@ class EngineStudioApp:
 
     def _on_close(self):
         self.hotkey_mgr.stop()
+        self.mobile_remote.stop()
         fut = asyncio.run_coroutine_threadsafe(self.engine_mgr.shutdown(), self.loop)
         try:
             fut.result(timeout=2.0)
