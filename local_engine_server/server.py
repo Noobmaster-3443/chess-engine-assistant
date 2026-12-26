@@ -503,8 +503,8 @@ class EngineStudioApp:
         t = self.t
         dlg = tk.Toplevel(self.root)
         dlg.title("ตั้งค่า Keybinds สลับเอนจิน (Engine Slots)")
-        dlg.geometry("620x500")
-        dlg.minsize(560, 440)
+        dlg.geometry("640x560")
+        dlg.minsize(580, 520)
         dlg.configure(bg=t["bg_app"])
         dlg.transient(self.root)
         dlg.grab_set()
@@ -528,7 +528,16 @@ class EngineStudioApp:
             font=("Segoe UI", 8),
         ).pack(anchor="w", pady=(2, 0))
 
-        body = tk.Frame(dlg, bg=t["bg_app"], padx=18, pady=14)
+        body = tk.Frame(dlg, bg=t["bg_app"], padx=18, pady=12)
+
+        def _on_close_dlg():
+            _stop_recording()
+            dlg.destroy()
+
+        foot = tk.Frame(dlg, bg=t["bg_panel"], padx=18, pady=10)
+        foot.pack(side="bottom", fill="x")
+        tk.Frame(dlg, bg=t["border_subtle"], height=1).pack(side="bottom", fill="x")
+
         body.pack(fill="both", expand=True)
 
         engines = self.config.data["engines"]
@@ -739,15 +748,7 @@ class EngineStudioApp:
                 self._show_toast("บันทึก Keybinds เรียบร้อยแล้ว")
             dlg.destroy()
 
-        def _on_close_dlg():
-            _stop_recording()
-            dlg.destroy()
-
         dlg.protocol("WM_DELETE_WINDOW", _on_close_dlg)
-
-        foot = tk.Frame(dlg, bg=t["bg_panel"], padx=18, pady=10)
-        foot.pack(fill="x")
-        tk.Frame(dlg, bg=t["border_subtle"], height=1).pack(fill="x", before=foot)
 
         self._make_btn(
             foot,

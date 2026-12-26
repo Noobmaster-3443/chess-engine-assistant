@@ -142,6 +142,42 @@
     ) {
       return;
     }
+
+    // Quick Move (bare keys 1, 2, 3 — works with single line or MultiPV)
+    if (
+      userPrefs.quickMove &&
+      !e.ctrlKey &&
+      !e.altKey &&
+      !e.metaKey &&
+      !e.shiftKey &&
+      (e.key === "1" || e.key === "2" || e.key === "3")
+    ) {
+      const idx = parseInt(e.key, 10) - 1;
+      const line = currentLines.find((l) => l.rank === idx + 1) || currentLines[idx];
+      if (!line || !line.move) {
+        showEngineToast(`ไม่มีเส้นแนะนำ #${idx + 1}`, "Quick Move");
+        return;
+      }
+      // Guard against stale arrows right after a board move before fresh analysis arrives
+      const curPlacement = (lastRawFen || "").split(" ")[0];
+      const anaPlacement = (lastAnalysisFen || "").split(" ")[0];
+      if (curPlacement && anaPlacement && curPlacement !== anaPlacement) {
+        showEngineToast("กำลังวิเคราะห์กระดานใหม่...", `รอสักครู่`);
+        return;
+      }
+      e.preventDefault();
+      e.stopPropagation();
+      window.postMessage(
+        {
+          source: "CHESS_ENGINE_DO_MOVE",
+          move: line.move,
+          rank: idx + 1
+        },
+        "*"
+      );
+      return;
+    }
+
     const keybinds = serverState?.keybinds || [];
     if (!keybinds.length) return;
     const combo = formatKeyEventCombo(e);
@@ -169,6 +205,7 @@
   let reconnectTimer = null;
   let lastRawFen = "";
   let lastSentFen = "";
+  let lastAnalysisFen = "";
   let lastBridgeFlipped = false;
   let currentLines = [];
   let serverState = { engines: [], active_engine_id: null, settings: { depth: 16, multipv: 2 } };
@@ -182,14 +219,16 @@
     enabled: true,
     showEvalBar: true,
     showBadge: true,
+    quickMove: false,
     turnMode: "auto",
     theme: ""
   };
 
-  chrome.storage.local.get(["enabled", "showEvalBar", "showBadge", "turnMode", "theme"], (res) => {
+  chrome.storage.local.get(["enabled", "showEvalBar", "showBadge", "quickMove", "turnMode", "theme"], (res) => {
     if (typeof res.enabled === "boolean") userPrefs.enabled = res.enabled;
     if (typeof res.showEvalBar === "boolean") userPrefs.showEvalBar = res.showEvalBar;
     if (typeof res.showBadge === "boolean") userPrefs.showBadge = res.showBadge;
+    if (typeof res.quickMove === "boolean") userPrefs.quickMove = res.quickMove;
     if (res.turnMode) userPrefs.turnMode = res.turnMode;
     if (res.theme && THEME_PALETTES[res.theme]) userPrefs.theme = res.theme;
     syncElementThemes();
@@ -247,6 +286,7 @@
           requestBridgeScan(true);
         } else if (msg.type === "analysis") {
           currentLines = msg.lines || [];
+          lastAnalysisFen = msg.fen || lastSentFen;
           renderOverlay(currentLines);
           renderEvalBar(currentLines);
           renderBadge(currentLines, msg.engine);
@@ -307,7 +347,17 @@
   }
 
   window.addEventListener("message", (event) => {
-    if (event.source !== window || event.data?.source !== "CHESS_ENGINE_BRIDGE") {
+    if (event.source !== window) return;
+    if (event.data?.source === "CHESS_ENGINE_MOVE_RESULT") {
+      const { ok, move, rank, error } = event.data;
+      if (ok) {
+        showEngineToast(`เดินตา #${rank}: ${move}`, `Quick Move`);
+      } else {
+        showEngineToast(`เดินตาไม่สำเร็จ (${move || "-"})`, error || "Error");
+      }
+      return;
+    }
+    if (event.data?.source !== "CHESS_ENGINE_BRIDGE") {
       return;
     }
     const { fen, flipped, status } = event.data;
@@ -812,9 +862,10 @@
         item.score_type === "mate"
           ? `M${item.score}`
           : `${item.score >= 0 ? "+" : ""}${(item.score / 100).toFixed(2)}`;
-      const label = `${move.slice(0, 2)}→${move.slice(2, 4)} · ${scoreText}`;
+      const prefix = userPrefs.quickMove ? "[1] " : "";
+      const label = `${prefix}${move.slice(0, 2)}→${move.slice(2, 4)} · ${scoreText}`;
 
-      const pillW = 118;
+      const pillW = userPrefs.quickMove ? 142 : 118;
       const pillH = 24;
       let px = to.x - pillW / 2;
       let py = to.row === 0 ? to.y + 42 : to.y - 62;
@@ -846,6 +897,33 @@
       txt.textContent = label;
       hud.appendChild(txt);
       parent.appendChild(hud);
+    } else if (userPrefs.quickMove && rankIdx <= 2) {
+      // Compact numeric badge (#2 / #3) at destination when Quick Move is enabled
+      const bx = Math.max(16, Math.min(784, to.x + 28));
+      const by = Math.max(16, Math.min(784, to.y - 28));
+      const numGroup = createSvgEl("g", { transform: `translate(${bx.toFixed(1)}, ${by.toFixed(1)})` });
+      numGroup.appendChild(
+        createSvgEl("circle", {
+          cx: 0,
+          cy: 0,
+          r: 12,
+          fill: pal.pillBg,
+          stroke: theme.primary,
+          "stroke-width": "1.8"
+        })
+      );
+      const numTxt = createSvgEl("text", {
+        x: 0,
+        y: 4.5,
+        "text-anchor": "middle",
+        fill: pal.pillText,
+        "font-family": "Consolas, 'Segoe UI', monospace",
+        "font-size": "12",
+        "font-weight": "bold"
+      });
+      numTxt.textContent = String(rankIdx + 1);
+      numGroup.appendChild(numTxt);
+      parent.appendChild(numGroup);
     }
   }
 

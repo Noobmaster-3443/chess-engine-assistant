@@ -6,6 +6,7 @@ document.addEventListener("DOMContentLoaded", () => {
   const toggleEnabled = document.getElementById("toggleEnabled");
   const toggleEvalBar = document.getElementById("toggleEvalBar");
   const toggleBadge = document.getElementById("toggleBadge");
+  const toggleQuickMove = document.getElementById("toggleQuickMove");
   const engineSelect = document.getElementById("engineSelect");
   const activeEloTag = document.getElementById("activeEloTag");
   const turnMode = document.getElementById("turnMode");
@@ -150,6 +151,7 @@ document.addEventListener("DOMContentLoaded", () => {
         toggleEnabled.checked = !!res.prefs.enabled;
         toggleEvalBar.checked = res.prefs.showEvalBar !== false;
         toggleBadge.checked = !!res.prefs.showBadge;
+        if (toggleQuickMove) toggleQuickMove.checked = !!res.prefs.quickMove;
         turnMode.value = res.prefs.turnMode || "auto";
 
         const st = res.serverState || {};
@@ -197,6 +199,7 @@ document.addEventListener("DOMContentLoaded", () => {
           enabled: toggleEnabled.checked,
           showEvalBar: toggleEvalBar.checked,
           showBadge: toggleBadge.checked,
+          quickMove: toggleQuickMove ? toggleQuickMove.checked : false,
           turnMode: turnMode.value,
           ...extra
         }
@@ -207,6 +210,7 @@ document.addEventListener("DOMContentLoaded", () => {
   toggleEnabled.addEventListener("change", () => sendPrefs());
   toggleEvalBar.addEventListener("change", () => sendPrefs());
   toggleBadge.addEventListener("change", () => sendPrefs());
+  if (toggleQuickMove) toggleQuickMove.addEventListener("change", () => sendPrefs());
   turnMode.addEventListener("change", () => sendPrefs());
 
   themeButtons.forEach((btn) => {
