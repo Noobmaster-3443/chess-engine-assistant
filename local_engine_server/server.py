@@ -263,7 +263,10 @@ class EngineStudioApp:
         try:
             await websocket.send(json.dumps(self._build_state_payload()))
             async for message in websocket:
-                await self._handle_message(websocket, message)
+                try:
+                    await self._handle_message(websocket, message)
+                except Exception as e:
+                    self.log(f"[ws] message handler error: {e}")
         except websockets.exceptions.ConnectionClosed:
             pass
         finally:
@@ -489,8 +492,12 @@ class EngineStudioApp:
         self.selected_engine_id = engine_id
         if changed:
             self.config.set_active_engine(engine_id)
-            await self.engine_mgr.start_active_engine()
-            await self.engine_mgr.reanalyze_last()
+            try:
+                await self.engine_mgr.start_active_engine()
+                await self.engine_mgr.reanalyze_last()
+            except Exception as e:
+                self.log(f"[engine] switch failed for {eng.get('name', engine_id)}: {e}")
+                self._show_toast_safe(f"สลับเอนจินไม่สำเร็จ: {eng.get('name', engine_id)}", is_warning=True)
         self._refresh_all_safe()
         await self._broadcast(self._build_state_payload())
 

@@ -56,6 +56,8 @@ def main():
         "engine_manager",
         "--hidden-import",
         "hotkey_manager",
+        "--hidden-import",
+        "session_scheduler",
         "--collect-submodules",
         "websockets",
     ]
