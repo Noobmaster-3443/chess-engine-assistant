@@ -244,7 +244,12 @@
       deepChance: 0.10,
       deepRange: [2000, 3600],
       minDepthCap: 8,
-      minFloorMs: 280
+      minFloorMs: 280,
+      scramble: {
+        under15: { range: [380, 800], floor: 300 },
+        under10: { range: [300, 650], floor: 280 },
+        under4: { range: [220, 450], floor: 200 }
+      }
     },
     blitz: {
       label: "Blitz",
@@ -253,7 +258,12 @@
       endgame: [600, 1800],
       deepChance: 0.12,
       deepRange: [4000, 7000],
-      minDepthCap: 10
+      minDepthCap: 10,
+      scramble: {
+        under15: { range: [520, 1100], floor: 320 },
+        under10: { range: [400, 850], floor: 300 },
+        under4: { range: [280, 550], floor: 220 }
+      }
     },
     rapid: {
       label: "Rapid",
@@ -262,7 +272,12 @@
       endgame: [1000, 3500],
       deepChance: 0.18,
       deepRange: [8000, 15000],
-      minDepthCap: 12
+      minDepthCap: 12,
+      scramble: {
+        under15: { range: [700, 1500], floor: 350 },
+        under10: { range: [500, 1100], floor: 300 },
+        under4: { range: [320, 650], floor: 240 }
+      }
     },
     fast: {
       label: "Fast",
@@ -748,31 +763,67 @@
     }
 
     // Complexity multiplier from top 2 lines
+    let isSimpleMove = false;
+    let isComplexMove = false;
     if (lines && lines.length > 0) {
       const top = lines[0];
       const second = lines[1];
       if (top.score_type === "mate") {
         delay *= 0.6;
+        isSimpleMove = true;
       } else if (second && second.score_type !== "mate") {
         const sign = turn === "b" ? -1 : 1;
         const gap = Math.abs((top.score - second.score) * sign);
         if (gap >= 250) {
           delay *= 0.65;
+          isSimpleMove = true;
         } else if (gap <= 35) {
           delay *= 1.35;
+          isComplexMove = true;
         }
       }
     }
 
-    // Clock-aware time scramble protection
-    let floorMs = profile?.minFloorMs || 140;
+    // Clock-aware time scramble protection (gradual, per-mode, human-paced)
+    let floorMs = profile?.minFloorMs || 280;
     if (lastBridgeClockSec !== null && Number.isFinite(lastBridgeClockSec)) {
-      if (lastBridgeClockSec < 10) {
-        delay = Math.min(delay, sampleBell(160, 340));
-        floorMs = 140;
+      const minD = Math.max(100, userPrefs.autoPlayMinDelay || 600);
+      const maxD = Math.max(minD, userPrefs.autoPlayMaxDelay || 1800);
+      const sc = profile?.scramble || {
+        under15: {
+          range: [Math.max(320, minD * 0.5), Math.max(700, maxD * 0.45)],
+          floor: 300
+        },
+        under10: {
+          range: [Math.max(300, minD * 0.4), Math.max(650, maxD * 0.35)],
+          floor: 280
+        },
+        under4: {
+          range: [Math.max(220, minD * 0.3), Math.max(450, maxD * 0.25)],
+          floor: 200
+        }
+      };
+
+      const applyScramble = (tier, complexCapMult = 1.25) => {
+        let sDelay = sampleBell(tier.range[0], tier.range[1]);
+        if (isSimpleMove) {
+          sDelay *= 0.8;
+        } else if (isComplexMove) {
+          sDelay *= complexCapMult;
+        }
+        delay = Math.min(delay, sDelay);
+        floorMs = tier.floor;
+      };
+
+      if (lastBridgeClockSec < 4) {
+        applyScramble(sc.under4, 1.15);
+      } else if (lastBridgeClockSec < 10) {
+        applyScramble(sc.under10, 1.25);
+      } else if (lastBridgeClockSec < 15) {
+        applyScramble(sc.under15, 1.25);
       } else if (lastBridgeClockSec < 25) {
-        delay = Math.min(delay * 0.45, 1150);
-        floorMs = Math.min(floorMs, 180);
+        delay = Math.min(delay * 0.55, 1600);
+        floorMs = Math.max(floorMs, 280);
       } else if (lastBridgeClockSec < 60) {
         delay *= 0.75;
       }
