@@ -1,11 +1,13 @@
 import asyncio
+from collections import OrderedDict
 import json
 import os
 import re
 import subprocess
 import sys
+import time
 import uuid
-from typing import Callable, Optional, Dict, Any, List
+from typing import Callable, Optional, Dict, Any, List, Tuple
 
 
 def resolve_config_path() -> str:
@@ -753,3 +755,372 @@ class UCIEngineManager:
         res = self.on_analysis_callback(payload)
         if asyncio.iscoroutine(res):
             await res
+
+
+class StockfishEvalSnapshot:
+    """Dedicated, lightweight Stockfish evaluator that runs on-demand per unique FEN.
+
+    Runs independently of the active playing engine (no Elo limit, Threads=1, Hash=32 MB,
+    MultiPV=1) so the mobile Eval Bar stays accurate and trustworthy even when the active
+    engine is a weaker or personality-tuned engine (e.g., Maia, RodentIV).
+    """
+
+    DEPTH_RE = re.compile(r"\bdepth\s+(\d+)")
+    SCORE_RE = re.compile(r"\bscore\s+(cp|mate)\s+(-?\d+)")
+    PV_RE = re.compile(r"\bpv\s+(.+)$")
+
+    def __init__(
+        self,
+        config: ConfigStore,
+        on_log: Optional[Callable[[str], None]] = None,
+        eval_depth: int = 14,
+        movetime_ms: int = 800,
+        threads: int = 1,
+        hash_mb: int = 32,
+        cache_size: int = 256,
+    ):
+        self.config = config
+        self.on_log = on_log or (lambda msg: None)
+        self.eval_depth = max(6, int(eval_depth))
+        self.movetime_ms = max(200, int(movetime_ms))
+        self.threads = max(1, int(threads))
+        self.hash_mb = max(16, int(hash_mb))
+        self.cache_size = max(16, int(cache_size))
+
+        self.process: Optional[asyncio.subprocess.Process] = None
+        self.engine_path: Optional[str] = None
+        self.engine_name: str = ""
+        self.supported_options: Dict[str, Dict[str, Any]] = {}
+
+        self._lock = asyncio.Lock()
+        self._worker_task: Optional[asyncio.Task] = None
+        self._pending_fen: Optional[str] = None
+        self._analyzing_fen: Optional[str] = None
+        self._cancel_requested: bool = False
+        self._shutdown: bool = False
+        self._cache: "OrderedDict[str, Dict[str, Any]]" = OrderedDict()
+        self._unavailable_logged: bool = False
+
+        self.last_eval: Optional[Dict[str, Any]] = None
+
+    def log(self, msg: str):
+        self.on_log(msg)
+
+    def resolve_engine(self) -> Tuple[Optional[str], str]:
+        """Find a full-strength Stockfish executable (preferring pure Stockfish)."""
+        # 1. Check configured engines (pure Stockfish first, excluding Fairy-Stockfish)
+        fallback_match: Optional[Tuple[str, str]] = None
+        for eng in self.config.data.get("engines", []):
+            path = str(eng.get("path", "")).strip()
+            if not path or not os.path.isfile(path):
+                continue
+            combined = f"{eng.get('name', '')} {eng.get('id_name', '')} {os.path.basename(path)}".lower()
+            if "stockfish" in combined:
+                label = str(eng.get("id_name") or eng.get("name") or "Stockfish").strip()
+                if "fairy" not in combined:
+                    return path, label
+                if fallback_match is None:
+                    fallback_match = (path, label)
+
+        # 2. Fallback: scan <project_root>/stockfish/ directory
+        base_dirs = []
+        if getattr(sys, "frozen", False):
+            base_dirs.append(os.path.dirname(os.path.abspath(sys.executable)))
+        base_dirs.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+        for root_dir in base_dirs:
+            sf_dir = os.path.join(root_dir, "stockfish")
+            if not os.path.isdir(sf_dir):
+                continue
+            try:
+                for entry in sorted(os.listdir(sf_dir)):
+                    full = os.path.join(sf_dir, entry)
+                    if os.path.isfile(full) and (
+                        (os.name == "nt" and entry.lower().endswith(".exe"))
+                        or (os.name != "nt" and os.access(full, os.X_OK))
+                    ):
+                        return full, "Stockfish"
+            except OSError:
+                continue
+
+        if fallback_match:
+            return fallback_match
+        return None, ""
+
+    def get_public_state(self) -> Dict[str, Any]:
+        if self.last_eval:
+            state = dict(self.last_eval)
+            if self._analyzing_fen or self._pending_fen:
+                state["status"] = "analyzing"
+                state["is_stale"] = (
+                    state.get("fen") != (self._pending_fen or self._analyzing_fen)
+                )
+            else:
+                state["status"] = "ready"
+                state["is_stale"] = False
+            return state
+
+        path, name = (self.engine_path, self.engine_name)
+        if not path:
+            path, name = self.resolve_engine()
+        if not path:
+            return {"status": "unavailable", "engine_name": "", "is_stale": False}
+        if self._analyzing_fen or self._pending_fen:
+            return {"status": "analyzing", "engine_name": name, "is_stale": True}
+        return {"status": "idle", "engine_name": name, "is_stale": False}
+
+    def schedule(self, fen: str):
+        """Schedule an on-demand Stockfish snapshot for the given FEN."""
+        if self._shutdown:
+            return
+        fen = (fen or "").strip()
+        if not fen or len(fen.split()) < 2:
+            return
+
+        # Cache hit: return exact evaluation instantly without waking Stockfish
+        if fen in self._cache:
+            self._cache.move_to_end(fen)
+            self.last_eval = dict(self._cache[fen])
+            self._pending_fen = None
+            if self._analyzing_fen and self._analyzing_fen != fen:
+                self._cancel_requested = True
+            return
+
+        # Already working on or queued for this exact FEN
+        if fen == self._analyzing_fen or fen == self._pending_fen:
+            return
+
+        self._pending_fen = fen
+        if self._analyzing_fen and self._analyzing_fen != fen:
+            self._cancel_requested = True
+
+        if not self._worker_task or self._worker_task.done():
+            self._worker_task = asyncio.create_task(self._worker_loop())
+
+    async def _worker_loop(self):
+        try:
+            while not self._shutdown:
+                fen = self._pending_fen
+                if not fen:
+                    break
+                self._pending_fen = None
+                self._cancel_requested = False
+                self._analyzing_fen = fen
+                try:
+                    await self._evaluate_one(fen)
+                except asyncio.CancelledError:
+                    raise
+                except Exception as e:
+                    self.log(f"[EvalSnapshot] Evaluation error: {e}")
+                finally:
+                    self._analyzing_fen = None
+        except asyncio.CancelledError:
+            pass
+
+    async def _ensure_started(self) -> bool:
+        async with self._lock:
+            if self.process and self.process.returncode is None:
+                return True
+
+            path, name = self.resolve_engine()
+            if not path:
+                if not self._unavailable_logged:
+                    self.log("[EvalSnapshot] Stockfish executable not found; mobile Eval Bar will fall back.")
+                    self._unavailable_logged = True
+                return False
+
+            self._unavailable_logged = False
+            self.engine_path = path
+            self.engine_name = name
+            self.supported_options = {}
+
+            try:
+                creationflags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+                self.process = await asyncio.create_subprocess_exec(
+                    path,
+                    cwd=os.path.dirname(path),
+                    stdin=asyncio.subprocess.PIPE,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.STDOUT,
+                    creationflags=creationflags,
+                )
+                await self._send("uci")
+                id_name = await self._wait_for_uciok(timeout=10.0)
+                if id_name:
+                    self.engine_name = id_name
+
+                if "Threads" in self.supported_options:
+                    await self._send(f"setoption name Threads value {self.threads}")
+                if "Hash" in self.supported_options:
+                    await self._send(f"setoption name Hash value {self.hash_mb}")
+                if "MultiPV" in self.supported_options:
+                    await self._send("setoption name MultiPV value 1")
+                if "UCI_LimitStrength" in self.supported_options:
+                    await self._send("setoption name UCI_LimitStrength value false")
+
+                await self._send("isready")
+                await self._wait_for_line("readyok", timeout=8.0)
+                self.log(f"[EvalSnapshot] Ready: {self.engine_name} (D{self.eval_depth}, {self.movetime_ms}ms, {self.threads}T)")
+                return True
+            except Exception as e:
+                self.log(f"[EvalSnapshot] Failed to start Stockfish: {e}")
+                await self._stop_process_unlocked()
+                return False
+
+    async def _evaluate_one(self, fen: str):
+        if not await self._ensure_started():
+            return
+        if not self.process or not self.process.stdout or self.process.returncode is not None:
+            return
+
+        # Sync engine before new position
+        await self._send("stop")
+        await self._send("isready")
+        await self._wait_for_line("readyok", timeout=3.0)
+
+        fen_parts = fen.split()
+        turn = fen_parts[1] if len(fen_parts) > 1 else "w"
+
+        await self._send(f"position fen {fen}")
+        await self._send(f"go depth {self.eval_depth} movetime {self.movetime_ms}")
+
+        best_info: Optional[Dict[str, Any]] = None
+        best_move: str = ""
+        stop_sent = False
+
+        while not self._shutdown:
+            if self._cancel_requested and not stop_sent:
+                await self._send("stop")
+                stop_sent = True
+
+            try:
+                raw = await asyncio.wait_for(self.process.stdout.readline(), timeout=2.5)
+            except asyncio.TimeoutError:
+                if not stop_sent:
+                    await self._send("stop")
+                    stop_sent = True
+                else:
+                    break
+                continue
+
+            if not raw:
+                break
+            line = raw.decode("utf-8", errors="ignore").strip()
+            if not line:
+                continue
+
+            if line.startswith("info") and " score " in line:
+                s_m = self.SCORE_RE.search(line)
+                if s_m:
+                    d_m = self.DEPTH_RE.search(line)
+                    p_m = self.PV_RE.search(line)
+                    depth = int(d_m.group(1)) if d_m else 0
+                    score_type = s_m.group(1)
+                    score_val = int(s_m.group(2))
+                    white_score = -score_val if turn == "b" else score_val
+                    pv_moves = p_m.group(1).split() if p_m else []
+                    if pv_moves:
+                        best_move = pv_moves[0]
+                    best_info = {
+                        "fen": fen,
+                        "depth": depth,
+                        "score_type": score_type,
+                        "score": white_score,
+                        "best_move": best_move,
+                        "engine_name": self.engine_name or "Stockfish",
+                        "status": "analyzing",
+                        "is_stale": False,
+                        "timestamp": time.time(),
+                    }
+                    # Publish intermediate result early once reasonably deep (and not cancelled)
+                    if not self._cancel_requested and (depth >= 8 or score_type == "mate"):
+                        self.last_eval = dict(best_info)
+
+            elif line.startswith("bestmove"):
+                parts = line.split()
+                bm = parts[1] if len(parts) > 1 else ""
+                if bm and bm != "(none)":
+                    best_move = bm
+                if best_info is not None:
+                    best_info["best_move"] = best_move
+                    best_info["status"] = "ready"
+                    best_info["is_stale"] = False
+                    best_info["timestamp"] = time.time()
+                    if not self._cancel_requested:
+                        self._store_cache(fen, best_info)
+                        self.last_eval = dict(best_info)
+                break
+
+    def _store_cache(self, fen: str, entry: Dict[str, Any]):
+        self._cache[fen] = dict(entry)
+        self._cache.move_to_end(fen)
+        while len(self._cache) > self.cache_size:
+            self._cache.popitem(last=False)
+
+    async def _send(self, cmd: str):
+        if self.process and self.process.stdin and self.process.returncode is None:
+            self.process.stdin.write((cmd + "\n").encode("utf-8"))
+            await self.process.stdin.drain()
+
+    async def _wait_for_uciok(self, timeout: float = 10.0) -> str:
+        id_name = ""
+
+        async def _reader():
+            nonlocal id_name
+            if not self.process or not self.process.stdout:
+                return
+            while True:
+                raw = await self.process.stdout.readline()
+                if not raw:
+                    break
+                text = raw.decode("utf-8", errors="ignore").strip()
+                if text.startswith("id name "):
+                    id_name = text[len("id name "):].strip()
+                parsed = parse_uci_option_line(text)
+                if parsed:
+                    self.supported_options[parsed["name"]] = parsed
+                if text == "uciok":
+                    break
+
+        await asyncio.wait_for(_reader(), timeout=timeout)
+        return id_name
+
+    async def _wait_for_line(self, token: str, timeout: float = 5.0):
+        async def _reader():
+            if not self.process or not self.process.stdout:
+                return
+            while True:
+                raw = await self.process.stdout.readline()
+                if not raw:
+                    break
+                text = raw.decode("utf-8", errors="ignore").strip()
+                if text == token:
+                    break
+
+        await asyncio.wait_for(_reader(), timeout=timeout)
+
+    async def shutdown(self):
+        self._shutdown = True
+        self._cancel_requested = True
+        self._pending_fen = None
+        if self._worker_task and not self._worker_task.done():
+            self._worker_task.cancel()
+            try:
+                await asyncio.wait_for(self._worker_task, timeout=1.5)
+            except (asyncio.CancelledError, asyncio.TimeoutError, Exception):
+                pass
+        async with self._lock:
+            await self._stop_process_unlocked()
+
+    async def _stop_process_unlocked(self):
+        if self.process and self.process.returncode is None:
+            try:
+                await self._send("stop")
+                await self._send("quit")
+                await asyncio.wait_for(self.process.wait(), timeout=2.0)
+            except Exception:
+                try:
+                    self.process.terminate()
+                except Exception:
+                    pass
+        self.process = None

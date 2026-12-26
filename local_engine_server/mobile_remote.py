@@ -86,11 +86,68 @@ MOBILE_HTML = r"""<!DOCTYPE html>
     }
     .eval-row { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
     .eval-score { font-family: monospace; font-size: 28px; font-weight: 800; color: var(--accent); }
+    .eval-score.neg { color: var(--danger); }
+    .eval-score.eq { color: var(--text); }
     .eval-move {
       font-family: monospace; font-size: 20px; font-weight: 800;
       padding: 4px 10px; border-radius: 8px; background: var(--accent-soft); color: var(--text);
     }
-    .meta-line { display: flex; justify-content: space-between; font-size: 12px; color: var(--sub); margin-top: 8px; font-family: monospace; }
+    .eval-bar-wrap { margin-top: 10px; }
+    .eval-bar-top {
+      display: flex; justify-content: space-between; align-items: center;
+      font-size: 11px; color: var(--sub); margin-bottom: 5px; gap: 8px;
+    }
+    .eval-src {
+      display: inline-flex; align-items: center; gap: 5px;
+      font-family: monospace; font-weight: 700; font-size: 11px;
+      padding: 2px 8px; border-radius: 999px;
+      border: 1px solid var(--border); background: var(--input); color: var(--sub);
+    }
+    .eval-src.verified { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+    .eval-src.analyzing { border-color: var(--border); color: var(--text); }
+    .eval-src.fallback { border-color: rgba(245,158,11,0.5); color: #f59e0b; }
+    .eval-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+    .eval-src.analyzing .eval-dot { animation: evalPulse 0.9s infinite ease-in-out; }
+    @keyframes evalPulse { 0%, 100% { opacity: 0.3; } 50% { opacity: 1; } }
+    .eval-flip-btn {
+      font-size: 11px; padding: 2px 8px; border-radius: 999px; font-weight: 700;
+      background: var(--input); border: 1px solid var(--border); color: var(--sub);
+      cursor: pointer; line-height: 1.4;
+    }
+    .eval-bar {
+      position: relative; width: 100%; height: 22px; border-radius: 8px; overflow: hidden;
+      background: #1b1b1b; border: 1px solid var(--border);
+      display: flex; align-items: center;
+      transition: opacity 0.2s ease;
+    }
+    .eval-bar.is-stale { opacity: 0.72; }
+    .eval-bar-white {
+      height: 100%; width: 50%; background: #f8fafc;
+      transition: width 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .eval-bar.flipped { flex-direction: row-reverse; }
+    .eval-bar-mid {
+      position: absolute; left: 50%; top: 0; bottom: 0; width: 2px;
+      transform: translateX(-50%); background: rgba(148,163,184,0.65); pointer-events: none;
+    }
+    .eval-bar-labels {
+      position: absolute; inset: 0; display: flex; justify-content: space-between;
+      align-items: center; padding: 0 6px; pointer-events: none;
+      font-family: monospace; font-size: 10px; font-weight: 800;
+    }
+    .eval-bar-labels span {
+      padding: 1px 5px; border-radius: 4px; line-height: 1.25;
+    }
+    .eval-bar-lbl-w { color: #0f172a; background: rgba(248,250,252,0.88); }
+    .eval-bar-lbl-b { color: #f8fafc; background: rgba(15,23,42,0.78); }
+    .eval-bar.flipped .eval-bar-lbl-w { color: #f8fafc; background: rgba(15,23,42,0.78); }
+    .eval-bar.flipped .eval-bar-lbl-b { color: #0f172a; background: rgba(248,250,252,0.88); }
+    .eval-bar-caption {
+      display: flex; justify-content: space-between; font-size: 11px;
+      color: var(--sub); margin-top: 4px; font-family: monospace;
+    }
+    .eval-gap-warn { color: #f59e0b; font-weight: 700; }
+    .meta-line { display: flex; justify-content: space-between; font-size: 12px; color: var(--sub); margin-top: 8px; font-family: monospace; gap: 8px; }
     .btn-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
     button {
       font-family: inherit; font-size: 14px; font-weight: 700; border-radius: 10px;
@@ -162,8 +219,26 @@ MOBILE_HTML = r"""<!DOCTYPE html>
     <div class="card">
       <div class="label"><span>Live Evaluation</span><span id="autoBadge">OFF</span></div>
       <div class="eval-row">
-        <div class="eval-score" id="evalScore">0.00</div>
+        <div class="eval-score eq" id="evalScore">0.00</div>
         <div class="eval-move" id="evalMove">-</div>
+      </div>
+      <div class="eval-bar-wrap">
+        <div class="eval-bar-top">
+          <span class="eval-src" id="evalSourceBadge"><span class="eval-dot"></span><span id="evalSourceText">รอตำแหน่งกระดาน</span></span>
+          <button type="button" class="eval-flip-btn" id="evalFlipBtn" title="สลับฝั่งมุมมองบาร์">W ⇄ B</button>
+        </div>
+        <div class="eval-bar" id="evalBar" role="progressbar" aria-label="Stockfish evaluation bar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50">
+          <div class="eval-bar-white" id="evalBarWhite"></div>
+          <div class="eval-bar-mid"></div>
+          <div class="eval-bar-labels">
+            <span class="eval-bar-lbl-w" id="evalLblLeft">W 50%</span>
+            <span class="eval-bar-lbl-b" id="evalLblRight">50% B</span>
+          </div>
+        </div>
+        <div class="eval-bar-caption">
+          <span id="evalAdvText">เสมอ (0.00)</span>
+          <span id="evalBestMove">SF best: -</span>
+        </div>
       </div>
       <div class="meta-line">
         <span id="evalMeta">D0 · -</span>
@@ -307,6 +382,119 @@ MOBILE_HTML = r"""<!DOCTYPE html>
 
     function isFocused(el) { return document.activeElement === el; }
 
+    let evalBarFlipped = localStorage.getItem("ce_eval_flip") === "1";
+
+    function scoreToWhitePct(entry) {
+      if (!entry || typeof entry.score !== "number") return 50;
+      if (entry.score_type === "mate") {
+        if (entry.score > 0) return 97;
+        if (entry.score < 0) return 3;
+        return 50;
+      }
+      // Same Lichess/Stockfish win-percentage sigmoid used by the desktop extension
+      const cp = Math.max(-1000, Math.min(1000, entry.score));
+      const winChance = 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * cp)) - 1);
+      return Math.max(4, Math.min(96, winChance));
+    }
+
+    function formatScore(entry) {
+      if (!entry || typeof entry.score !== "number") return "0.00";
+      if (entry.score_type === "mate") {
+        if (entry.score === 0) return "M0";
+        return entry.score > 0 ? `+M${entry.score}` : `-M${Math.abs(entry.score)}`;
+      }
+      return `${entry.score >= 0 ? "+" : ""}${(entry.score / 100).toFixed(2)}`;
+    }
+
+    function describeAdvantage(entry) {
+      if (!entry || typeof entry.score !== "number") return "เสมอ (0.00)";
+      if (entry.score_type === "mate") {
+        if (entry.score === 0) return "รุกจน (M0)";
+        return entry.score > 0 ? `ขาวชนะใน ${entry.score} ตา` : `ดำชนะใน ${Math.abs(entry.score)} ตา`;
+      }
+      const absCp = Math.abs(entry.score);
+      const val = (absCp / 100).toFixed(2);
+      if (absCp < 25) return `เสมอ (±${val})`;
+      const side = entry.score > 0 ? "ขาว" : "ดำ";
+      if (absCp < 100) return `${side}ได้เปรียบเล็กน้อย (+${val})`;
+      if (absCp < 300) return `${side}ได้เปรียบชัดเจน (+${val})`;
+      return `${side}ชนะขาด (+${val})`;
+    }
+
+    function renderEvalBarUI(snap, activeTop, activeName) {
+      const hasSnap = snap && typeof snap.score === "number";
+      const displayEntry = hasSnap ? snap : activeTop;
+      const whitePct = scoreToWhitePct(displayEntry);
+      const blackPct = 100 - whitePct;
+
+      const scoreEl = $("evalScore");
+      scoreEl.textContent = formatScore(displayEntry);
+      scoreEl.classList.remove("neg", "eq");
+      if (!displayEntry || (displayEntry.score_type !== "mate" && Math.abs(displayEntry.score) < 25) || (displayEntry.score_type === "mate" && displayEntry.score === 0)) {
+        scoreEl.classList.add("eq");
+      } else if (displayEntry.score < 0) {
+        scoreEl.classList.add("neg");
+      }
+
+      const barEl = $("evalBar");
+      barEl.classList.toggle("flipped", evalBarFlipped);
+      barEl.classList.toggle("is-stale", !!(snap && snap.status === "analyzing" && snap.is_stale));
+      barEl.setAttribute("aria-valuenow", String(Math.round(whitePct)));
+      $("evalBarWhite").style.width = `${whitePct.toFixed(1)}%`;
+
+      const wRounded = Math.round(whitePct);
+      const bRounded = 100 - wRounded;
+      if (evalBarFlipped) {
+        $("evalLblLeft").textContent = `B ${bRounded}%`;
+        $("evalLblRight").textContent = `${wRounded}% W`;
+      } else {
+        $("evalLblLeft").textContent = `W ${wRounded}%`;
+        $("evalLblRight").textContent = `${bRounded}% B`;
+      }
+
+      $("evalAdvText").textContent = describeAdvantage(displayEntry);
+      $("evalBestMove").textContent = hasSnap && snap.best_move ? `SF best: ${snap.best_move}` : "SF best: -";
+
+      const badge = $("evalSourceBadge");
+      const badgeText = $("evalSourceText");
+      badge.classList.remove("verified", "analyzing", "fallback");
+      if (hasSnap) {
+        const shortName = (snap.engine_name || "Stockfish").replace(/^Stockfish\s*/i, "SF ") || "SF";
+        if (snap.status === "analyzing") {
+          badge.classList.add("analyzing");
+          badgeText.textContent = `${shortName} D${snap.depth || 0} · กำลังคำนวณ`;
+        } else {
+          badge.classList.add("verified");
+          badgeText.textContent = `${shortName} D${snap.depth || 0} · แม่นยำ`;
+        }
+      } else if (snap && snap.status === "analyzing") {
+        badge.classList.add("analyzing");
+        badgeText.textContent = "SF กำลังคำนวณ...";
+      } else if (snap && snap.status === "unavailable") {
+        badge.classList.add("fallback");
+        badgeText.textContent = "ไม่พบ Stockfish (อ้างอิงเอนจินหลัก)";
+      } else if (activeTop) {
+        badge.classList.add("fallback");
+        badgeText.textContent = `อ้างอิง ${activeName || "เอนจินหลัก"}`;
+      } else {
+        badgeText.textContent = "รอตำแหน่งกระดาน";
+      }
+
+      // Highlight divergence when active engine score disagrees strongly with Stockfish
+      const metaEl = $("evalMeta");
+      const activeText = activeTop ? `${activeName || "-"} D${activeTop.depth || 0}` : `${activeName || "-"}`;
+      metaEl.textContent = activeText;
+      if (hasSnap && activeTop && snap.score_type === "cp" && activeTop.score_type === "cp") {
+        const gap = Math.abs(snap.score - activeTop.score);
+        if (gap >= 100) {
+          const warn = document.createElement("span");
+          warn.className = "eval-gap-warn";
+          warn.textContent = ` (ต่างจาก SF ${(gap / 100).toFixed(1)})`;
+          metaEl.appendChild(warn);
+        }
+      }
+    }
+
     function render(st) {
       lastState = st;
       $("authBox").style.display = "none";
@@ -326,12 +514,8 @@ MOBILE_HTML = r"""<!DOCTYPE html>
       $("boardStatus").textContent = ext.boardStatus || (extConn ? "เชื่อมต่อส่วนขยายแล้ว" : "เปิด Chess.com บน PC");
 
       const top = (ext.lines || [])[0] || (st.last_analysis || null);
-      if (top) {
-        const score = top.score_type === "mate" ? `M${top.score}` : `${top.score >= 0 ? "+" : ""}${(top.score / 100).toFixed(2)}`;
-        $("evalScore").textContent = score;
-        $("evalMove").textContent = top.move || "-";
-        $("evalMeta").textContent = `D${top.depth || 0} · ${st.active_engine_name || "-"}`;
-      }
+      $("evalMove").textContent = top?.move || "-";
+      renderEvalBarUI(st.eval_snapshot || null, top, st.active_engine_name || "-");
 
       $("clockText").textContent = `Clock: ${fmtClock(ext.clockSec)}`;
       const lim = prefs.autoMaxGames || 0;
@@ -446,6 +630,15 @@ MOBILE_HTML = r"""<!DOCTYPE html>
     };
     $("panicStopBtn").onclick = () => sendCmd({ type: "stop_auto_play" });
     $("analyzeBtn").onclick = () => sendCmd({ type: "force_analyze" });
+    $("evalFlipBtn").onclick = () => {
+      evalBarFlipped = !evalBarFlipped;
+      localStorage.setItem("ce_eval_flip", evalBarFlipped ? "1" : "0");
+      if (lastState) {
+        const ext = lastState.ext || {};
+        const top = (ext.lines || [])[0] || (lastState.last_analysis || null);
+        renderEvalBarUI(lastState.eval_snapshot || null, top, lastState.active_engine_name || "-");
+      }
+    };
     ["swEnabled","swEvalBar","swBadge","swQuickMove","swPersistent","swNextGame","autoMode","autoMinDepth","autoMinDelay","autoMaxDelay","autoMaxCpLoss","autoNextType","autoNextDelay","autoMaxGames","turnMode"].forEach((id) => {
       $(id).addEventListener("change", () => sendPrefs());
     });
