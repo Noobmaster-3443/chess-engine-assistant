@@ -580,6 +580,30 @@
       opacity: 0.55;
     }
 
+    .auto-divider {
+      height: 1px;
+      background: var(--border);
+      margin: 8px 0;
+    }
+
+    .auto-sub {
+      margin-top: 6px;
+      padding: 7px 8px;
+      border-radius: 7px;
+      background: var(--bg-input);
+      border: 1px solid var(--border);
+    }
+
+    .auto-meta-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 10px;
+      color: var(--text-muted);
+      margin-top: 5px;
+      font-family: 'Consolas', monospace;
+    }
+
     @media (prefers-reduced-motion: reduce) {
       *, *::before, *::after {
         transition: none !important;
@@ -602,7 +626,7 @@
       <div class="brand-icon" aria-hidden="true">♞</div>
       <div class="brand-text">
         <span class="title">Chess Engine Studio</span>
-        <span class="subtitle">Overlay v1.8 · Local UCI</span>
+        <span class="subtitle">Overlay v1.9 · Local UCI</span>
       </div>
     </div>
     <span id="statusBadge" class="status offline" role="status" aria-live="polite">
@@ -648,11 +672,13 @@
     <div class="auto-options is-disabled" id="autoOptionsBox">
       <div class="grid-2" style="margin-top:0;">
         <div class="field-stack">
-          <label for="autoPlayMode">โหมด</label>
+          <label for="autoPlayMode">โหมดเวลา (Time Profile)</label>
           <select id="autoPlayMode">
-            <option value="balanced">Balanced</option>
-            <option value="fast">Fast</option>
-            <option value="human">Human-like</option>
+            <option value="bullet">Bullet (เร็ว)</option>
+            <option value="blitz" selected>Blitz (สมดุล)</option>
+            <option value="rapid">Rapid (คิดนาน)</option>
+            <option value="fast">Fast (ทดสอบ)</option>
+            <option value="custom">Custom</option>
           </select>
         </div>
         <div class="field-stack">
@@ -660,19 +686,55 @@
           <input type="number" id="autoPlayMinDepth" min="1" max="30" value="10" />
         </div>
       </div>
-      <div class="grid-2">
+      <div class="grid-2" id="autoCustomDelayWrap" style="display:none;">
         <div class="field-stack">
           <label for="autoPlayMinDelay">Min Delay (s)</label>
           <input type="number" id="autoPlayMinDelay" min="0.1" max="10" step="0.1" value="0.6" />
         </div>
         <div class="field-stack">
           <label for="autoPlayMaxDelay">Max Delay (s)</label>
-          <input type="number" id="autoPlayMaxDelay" min="0.1" max="15" step="0.1" value="1.8" />
+          <input type="number" id="autoPlayMaxDelay" min="0.1" max="20" step="0.1" value="1.8" />
         </div>
       </div>
-      <div class="field-stack" id="autoCpLossWrap" style="margin-top:8px; display:none;">
-        <label for="autoPlayMaxCpLoss">Max CP Loss (MultiPV สุ่มตาใกล้เคียง)</label>
-        <input type="number" id="autoPlayMaxCpLoss" min="0" max="300" step="5" value="40" />
+      <div class="field-stack" id="autoCpLossWrap" style="margin-top:8px;">
+        <label for="autoPlayMaxCpLoss">Max CP Loss (MultiPV สุ่มตาใกล้เคียง, 0=ปิด)</label>
+        <input type="number" id="autoPlayMaxCpLoss" min="0" max="300" step="5" value="35" />
+      </div>
+
+      <div class="auto-divider"></div>
+
+      <div class="row">
+        <label class="row-label" for="toggleAutoPersistent">เปิดค้างข้ามเกม (Persistent)</label>
+        <input class="switch" type="checkbox" role="switch" id="toggleAutoPersistent" />
+      </div>
+      <div class="row">
+        <label class="row-label" for="toggleAutoNextGame">เริ่มเกมต่อไปอัตโนมัติ (Auto Next)</label>
+        <input class="switch" type="checkbox" role="switch" id="toggleAutoNextGame" />
+      </div>
+
+      <div class="auto-sub" id="autoNextOptionsBox" style="display:none;">
+        <div class="grid-3" style="margin-top:0;">
+          <div class="field-stack">
+            <label for="autoNextType">ปุ่มเริ่มใหม่</label>
+            <select id="autoNextType">
+              <option value="new">New Game</option>
+              <option value="rematch">Rematch</option>
+            </select>
+          </div>
+          <div class="field-stack">
+            <label for="autoNextDelay">Delay (s)</label>
+            <input type="number" id="autoNextDelay" min="1" max="30" step="0.5" value="3.0" />
+          </div>
+          <div class="field-stack">
+            <label for="autoMaxGames">Max (0=∞)</label>
+            <input type="number" id="autoMaxGames" min="0" max="200" value="5" />
+          </div>
+        </div>
+      </div>
+
+      <div class="auto-meta-row" id="autoMetaRow">
+        <span id="autoClockText">Clock: --</span>
+        <span id="autoGamesText">Games: 0</span>
       </div>
     </div>
   </section>

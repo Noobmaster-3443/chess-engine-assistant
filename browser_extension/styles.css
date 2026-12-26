@@ -212,12 +212,17 @@
 
 #chess-engine-eval-badge .auto-pill.state-delay,
 #chess-engine-eval-badge .auto-pill.state-moving,
-#chess-engine-eval-badge .auto-pill.state-verifying {
+#chess-engine-eval-badge .auto-pill.state-verifying,
+#chess-engine-eval-badge .auto-pill.state-next_game_wait,
+#chess-engine-eval-badge .auto-pill.state-transitioning,
+#chess-engine-eval-badge .auto-pill.state-reconnecting,
+#chess-engine-eval-badge .auto-pill.state-paused {
   color: #fbbf24;
   background: rgba(245, 158, 11, 0.16);
   border-color: rgba(245, 158, 11, 0.42);
 }
 
+#chess-engine-eval-badge .auto-pill.state-game_over,
 #chess-engine-eval-badge .auto-pill.state-stopped {
   color: #fb7185;
   background: rgba(244, 63, 94, 0.16);

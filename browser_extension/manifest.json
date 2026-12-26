@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Chess.com Local Engine Overlay",
-  "version": "1.8.0",
+  "version": "1.9.0",
   "description": "Lightweight zero-lag Chess.com local UCI engine overlay with side evaluation bar.",
   "permissions": [
     "storage",

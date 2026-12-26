@@ -16,6 +16,15 @@ document.addEventListener("DOMContentLoaded", () => {
   const autoPlayMaxDelay = document.getElementById("autoPlayMaxDelay");
   const autoPlayMaxCpLoss = document.getElementById("autoPlayMaxCpLoss");
   const autoCpLossWrap = document.getElementById("autoCpLossWrap");
+  const autoCustomDelayWrap = document.getElementById("autoCustomDelayWrap");
+  const toggleAutoPersistent = document.getElementById("toggleAutoPersistent");
+  const toggleAutoNextGame = document.getElementById("toggleAutoNextGame");
+  const autoNextOptionsBox = document.getElementById("autoNextOptionsBox");
+  const autoNextType = document.getElementById("autoNextType");
+  const autoNextDelay = document.getElementById("autoNextDelay");
+  const autoMaxGames = document.getElementById("autoMaxGames");
+  const autoClockText = document.getElementById("autoClockText");
+  const autoGamesText = document.getElementById("autoGamesText");
   let autoPollTimer = null;
   const engineSelect = document.getElementById("engineSelect");
   const activeEloTag = document.getElementById("activeEloTag");
@@ -144,19 +153,49 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   }
 
-  function updateAutoChip(autoOn, state, note) {
+  function formatClockSec(sec) {
+    if (typeof sec !== "number" || !Number.isFinite(sec)) return "--";
+    const total = Math.max(0, Math.floor(sec));
+    const m = Math.floor(total / 60);
+    const s = total % 60;
+    return `${m}:${String(s).padStart(2, "0")}`;
+  }
+
+  function syncAutoFieldVisibility() {
+    const mode = autoPlayMode ? autoPlayMode.value : "blitz";
+    if (autoCustomDelayWrap) {
+      autoCustomDelayWrap.style.display = mode === "custom" ? "grid" : "none";
+    }
+    if (autoCpLossWrap) {
+      autoCpLossWrap.style.display = mode === "fast" ? "none" : "flex";
+    }
+    if (autoNextOptionsBox && toggleAutoNextGame) {
+      autoNextOptionsBox.style.display = toggleAutoNextGame.checked ? "block" : "none";
+    }
+  }
+
+  function updateAutoChip(autoOn, state, note, extra = {}) {
     if (!autoStateChip) return;
     const label = state || (autoOn ? "WAITING" : "OFF");
-    autoStateChip.textContent = note && autoOn ? `${label} · ${note}` : label;
+    let displayNote = note;
+    if (label === "NEXT_GAME_WAIT" && extra.nextGameInMs > 0) {
+      displayNote = `${(extra.nextGameInMs / 1000).toFixed(1)}s`;
+    }
+    autoStateChip.textContent = displayNote && autoOn ? `${label} · ${displayNote}` : label;
     autoStateChip.className = "auto-state-chip";
     if (autoOn) autoStateChip.classList.add("is-on");
     else if (label === "STOPPED") autoStateChip.classList.add("is-warn");
     if (autoOptionsBox) autoOptionsBox.classList.toggle("is-disabled", !autoOn);
-    if (autoCpLossWrap && autoPlayMode) {
-      autoCpLossWrap.style.display = autoPlayMode.value === "human" ? "flex" : "none";
+    if (autoClockText && "clockSec" in extra) {
+      autoClockText.textContent = `Clock: ${formatClockSec(extra.clockSec)}`;
     }
+    if (autoGamesText && typeof extra.gamesPlayedCount === "number") {
+      const lim = parseInt(autoMaxGames?.value, 10) || 0;
+      autoGamesText.textContent = lim > 0 ? `Games: ${extra.gamesPlayedCount}/${lim}` : `Games: ${extra.gamesPlayedCount}`;
+    }
+    syncAutoFieldVisibility();
     if (autoOn && !autoPollTimer) {
-      autoPollTimer = setInterval(refreshStatus, 900);
+      autoPollTimer = setInterval(refreshStatus, 800);
     } else if (!autoOn && autoPollTimer) {
       clearInterval(autoPollTimer);
       autoPollTimer = null;
@@ -193,7 +232,20 @@ document.addEventListener("DOMContentLoaded", () => {
         if (autoPlayMaxCpLoss && typeof res.prefs.autoPlayMaxCpLoss === "number") {
           autoPlayMaxCpLoss.value = res.prefs.autoPlayMaxCpLoss;
         }
-        updateAutoChip(!!res.prefs.autoPlay, res.autoState, res.autoStatusNote);
+        if (toggleAutoPersistent) toggleAutoPersistent.checked = !!res.prefs.autoPlayPersistent;
+        if (toggleAutoNextGame) toggleAutoNextGame.checked = !!res.prefs.autoNextGame;
+        if (autoNextType && res.prefs.autoNextType) autoNextType.value = res.prefs.autoNextType;
+        if (autoNextDelay && typeof res.prefs.autoNextDelay === "number") {
+          autoNextDelay.value = (res.prefs.autoNextDelay / 1000).toFixed(1);
+        }
+        if (autoMaxGames && typeof res.prefs.autoMaxGames === "number") {
+          autoMaxGames.value = res.prefs.autoMaxGames;
+        }
+        updateAutoChip(!!res.prefs.autoPlay, res.autoState, res.autoStatusNote, {
+          clockSec: res.clockSec,
+          gamesPlayedCount: res.gamesPlayedCount,
+          nextGameInMs: res.nextGameInMs
+        });
         turnMode.value = res.prefs.turnMode || "auto";
 
         const st = res.serverState || {};
@@ -235,16 +287,23 @@ document.addEventListener("DOMContentLoaded", () => {
 
   function buildAutoPlayPrefs() {
     const minSec = Math.max(0.1, Math.min(10, parseFloat(autoPlayMinDelay?.value) || 0.6));
-    const maxSec = Math.max(minSec, Math.min(15, parseFloat(autoPlayMaxDelay?.value) || 1.8));
+    const maxSec = Math.max(minSec, Math.min(20, parseFloat(autoPlayMaxDelay?.value) || 1.8));
     if (autoPlayMaxDelay && parseFloat(autoPlayMaxDelay.value) < minSec) {
       autoPlayMaxDelay.value = minSec.toFixed(1);
     }
+    const nextSec = Math.max(1, Math.min(30, parseFloat(autoNextDelay?.value) || 3.0));
+    const maxGamesVal = Math.max(0, Math.min(200, parseInt(autoMaxGames?.value, 10) || 0));
     return {
-      autoPlayMode: autoPlayMode ? autoPlayMode.value : "balanced",
+      autoPlayMode: autoPlayMode ? autoPlayMode.value : "blitz",
       autoPlayMinDepth: Math.max(1, Math.min(30, parseInt(autoPlayMinDepth?.value, 10) || 10)),
       autoPlayMinDelay: Math.round(minSec * 1000),
       autoPlayMaxDelay: Math.round(maxSec * 1000),
-      autoPlayMaxCpLoss: Math.max(0, Math.min(300, parseInt(autoPlayMaxCpLoss?.value, 10) || 40))
+      autoPlayMaxCpLoss: Math.max(0, Math.min(300, parseInt(autoPlayMaxCpLoss?.value, 10) || 0)),
+      autoPlayPersistent: toggleAutoPersistent ? toggleAutoPersistent.checked : false,
+      autoNextGame: toggleAutoNextGame ? toggleAutoNextGame.checked : false,
+      autoNextType: autoNextType ? autoNextType.value : "new",
+      autoNextDelay: Math.round(nextSec * 1000),
+      autoMaxGames: maxGamesVal
     };
   }
 
@@ -285,7 +344,7 @@ document.addEventListener("DOMContentLoaded", () => {
   }
   if (autoPlayMode) {
     autoPlayMode.addEventListener("change", () => {
-      if (autoCpLossWrap) autoCpLossWrap.style.display = autoPlayMode.value === "human" ? "flex" : "none";
+      syncAutoFieldVisibility();
       sendPrefs();
     });
   }
@@ -293,6 +352,16 @@ document.addEventListener("DOMContentLoaded", () => {
   if (autoPlayMinDelay) autoPlayMinDelay.addEventListener("change", () => sendPrefs());
   if (autoPlayMaxDelay) autoPlayMaxDelay.addEventListener("change", () => sendPrefs());
   if (autoPlayMaxCpLoss) autoPlayMaxCpLoss.addEventListener("change", () => sendPrefs());
+  if (toggleAutoPersistent) toggleAutoPersistent.addEventListener("change", () => sendPrefs());
+  if (toggleAutoNextGame) {
+    toggleAutoNextGame.addEventListener("change", () => {
+      syncAutoFieldVisibility();
+      sendPrefs();
+    });
+  }
+  if (autoNextType) autoNextType.addEventListener("change", () => sendPrefs());
+  if (autoNextDelay) autoNextDelay.addEventListener("change", () => sendPrefs());
+  if (autoMaxGames) autoMaxGames.addEventListener("change", () => sendPrefs());
   turnMode.addEventListener("change", () => sendPrefs());
 
   themeButtons.forEach((btn) => {
