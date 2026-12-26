@@ -143,6 +143,14 @@
       return;
     }
 
+    // Panic stop hotkey for Auto-Play (only intercepts Escape while Auto-Play is active)
+    if (e.key === "Escape" && userPrefs.autoPlay) {
+      e.preventDefault();
+      e.stopPropagation();
+      stopAutoPlay("หยุด Auto-Play ฉุกเฉิน", "Esc", "STOPPED");
+      return;
+    }
+
     // Quick Move (bare keys 1, 2, 3 — works with single line or MultiPV)
     if (
       userPrefs.quickMove &&
@@ -171,7 +179,8 @@
         {
           source: "CHESS_ENGINE_DO_MOVE",
           move: line.move,
-          rank: idx + 1
+          rank: idx + 1,
+          meta: { source: "quick", fenBefore: lastRawFen }
         },
         "*"
       );
@@ -179,25 +188,32 @@
     }
 
     const keybinds = serverState?.keybinds || [];
-    if (!keybinds.length) return;
     const combo = formatKeyEventCombo(e);
     if (!combo) return;
     const norm = combo.toLowerCase();
     const matched = keybinds.find(
       (kb) => kb.engine_id && String(kb.key || "").trim().toLowerCase() === norm
     );
-    if (!matched) return;
-    if (ws && ws.readyState === WebSocket.OPEN) {
+    if (matched) {
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        e.preventDefault();
+        ws.send(
+          JSON.stringify({
+            type: "select_engine",
+            engine_id: matched.engine_id,
+            slot: matched.slot,
+            key: matched.key,
+            source: "extension"
+          })
+        );
+      }
+      return;
+    }
+
+    // Toggle Auto-Play hotkey (Alt+A, only when not assigned to an engine slot)
+    if (norm === "alt+a") {
       e.preventDefault();
-      ws.send(
-        JSON.stringify({
-          type: "select_engine",
-          engine_id: matched.engine_id,
-          slot: matched.slot,
-          key: matched.key,
-          source: "extension"
-        })
-      );
+      setAutoPlayEnabled(!userPrefs.autoPlay, "Alt+A");
     }
   });
 
@@ -207,6 +223,8 @@
   let lastSentFen = "";
   let lastAnalysisFen = "";
   let lastBridgeFlipped = false;
+  let lastBridgePlayingAs = null;
+  let lastBridgeGameOver = false;
   let currentLines = [];
   let serverState = { engines: [], active_engine_id: null, settings: { depth: 16, multipv: 2 } };
   let isConnected = false;
@@ -215,24 +233,364 @@
   let resizeObserver = null;
   let syncScheduled = false;
 
+  // Request correlation & Auto-Play state machine
+  let analysisReqSeq = 0;
+  let activeRequestId = null;
+  let autoState = "OFF"; // OFF | WAITING_TURN | THINKING | DELAY | MOVING | VERIFYING | STOPPED
+  let autoStatusNote = "";
+  let autoLastPlayedPosKey = "";
+  let autoPendingMove = null;
+  let autoDelayTimer = null;
+  let autoVerifyTimer = null;
+  let autoRetryCount = 0;
+  let autoAttemptSeq = 0;
+
   let userPrefs = {
     enabled: true,
     showEvalBar: true,
     showBadge: true,
     quickMove: false,
+    autoPlay: false, // Always defaults OFF on fresh page load for safety
+    autoPlayMode: "balanced", // balanced | fast | human
+    autoPlayMinDelay: 600,
+    autoPlayMaxDelay: 1800,
+    autoPlayMinDepth: 10,
+    autoPlayMaxCpLoss: 40,
     turnMode: "auto",
     theme: ""
   };
 
-  chrome.storage.local.get(["enabled", "showEvalBar", "showBadge", "quickMove", "turnMode", "theme"], (res) => {
-    if (typeof res.enabled === "boolean") userPrefs.enabled = res.enabled;
-    if (typeof res.showEvalBar === "boolean") userPrefs.showEvalBar = res.showEvalBar;
-    if (typeof res.showBadge === "boolean") userPrefs.showBadge = res.showBadge;
-    if (typeof res.quickMove === "boolean") userPrefs.quickMove = res.quickMove;
-    if (res.turnMode) userPrefs.turnMode = res.turnMode;
-    if (res.theme && THEME_PALETTES[res.theme]) userPrefs.theme = res.theme;
-    syncElementThemes();
-    updateVisibilityStates();
+  function getPersistablePrefs() {
+    const { autoPlay, ...rest } = userPrefs;
+    return rest;
+  }
+
+  chrome.storage.local.get(
+    [
+      "enabled",
+      "showEvalBar",
+      "showBadge",
+      "quickMove",
+      "autoPlayMode",
+      "autoPlayMinDelay",
+      "autoPlayMaxDelay",
+      "autoPlayMinDepth",
+      "autoPlayMaxCpLoss",
+      "turnMode",
+      "theme"
+    ],
+    (res) => {
+      if (typeof res.enabled === "boolean") userPrefs.enabled = res.enabled;
+      if (typeof res.showEvalBar === "boolean") userPrefs.showEvalBar = res.showEvalBar;
+      if (typeof res.showBadge === "boolean") userPrefs.showBadge = res.showBadge;
+      if (typeof res.quickMove === "boolean") userPrefs.quickMove = res.quickMove;
+      if (["balanced", "fast", "human"].includes(res.autoPlayMode)) userPrefs.autoPlayMode = res.autoPlayMode;
+      if (typeof res.autoPlayMinDelay === "number" && Number.isFinite(res.autoPlayMinDelay)) {
+        userPrefs.autoPlayMinDelay = Math.max(100, Math.min(10000, Math.round(res.autoPlayMinDelay)));
+      }
+      if (typeof res.autoPlayMaxDelay === "number" && Number.isFinite(res.autoPlayMaxDelay)) {
+        userPrefs.autoPlayMaxDelay = Math.max(userPrefs.autoPlayMinDelay, Math.min(15000, Math.round(res.autoPlayMaxDelay)));
+      }
+      if (typeof res.autoPlayMinDepth === "number" && Number.isFinite(res.autoPlayMinDepth)) {
+        userPrefs.autoPlayMinDepth = Math.max(1, Math.min(30, Math.round(res.autoPlayMinDepth)));
+      }
+      if (typeof res.autoPlayMaxCpLoss === "number" && Number.isFinite(res.autoPlayMaxCpLoss)) {
+        userPrefs.autoPlayMaxCpLoss = Math.max(0, Math.min(300, Math.round(res.autoPlayMaxCpLoss)));
+      }
+      if (res.turnMode) userPrefs.turnMode = res.turnMode;
+      if (res.theme && THEME_PALETTES[res.theme]) userPrefs.theme = res.theme;
+      syncElementThemes();
+      updateVisibilityStates();
+    }
+  );
+
+  // ---------------------------------------------------------
+  // Auto-Play State Machine & Safety Guards
+  // ---------------------------------------------------------
+  function getPosKey(fen) {
+    if (!fen || typeof fen !== "string") return "";
+    const parts = fen.split(" ");
+    return parts.length >= 2 ? `${parts[0]} ${parts[1]}` : parts[0];
+  }
+
+  function getPlayerColor() {
+    if (userPrefs.turnMode === "w" || userPrefs.turnMode === "b") return userPrefs.turnMode;
+    if (lastBridgePlayingAs === "w" || lastBridgePlayingAs === "b") return lastBridgePlayingAs;
+    return lastBridgeFlipped ? "b" : "w";
+  }
+
+  function isMyTurn(rawFen) {
+    if (!rawFen) return false;
+    const parts = rawFen.split(" ");
+    const turn = parts[1] || "w";
+    return turn === getPlayerColor();
+  }
+
+  function clearAutoTimers() {
+    if (autoDelayTimer) {
+      clearTimeout(autoDelayTimer);
+      autoDelayTimer = null;
+    }
+    if (autoVerifyTimer) {
+      clearTimeout(autoVerifyTimer);
+      autoVerifyTimer = null;
+    }
+  }
+
+  function setAutoState(nextState, note = "") {
+    autoState = nextState;
+    autoStatusNote = note;
+    refreshBadgeState();
+  }
+
+  function refreshBadgeState() {
+    const activeEng = serverState?.engines?.find((e) => e.id === serverState.active_engine_id);
+    renderBadge(currentLines, activeEng);
+  }
+
+  function setAutoPlayEnabled(enabled, sourceLabel = "") {
+    if (enabled) {
+      if (!isConnected) {
+        showEngineToast("เปิด Auto-Play ไม่ได้ (Offline)", "ไม่มีการเชื่อมต่อ");
+        return false;
+      }
+      if (lastBridgeGameOver) {
+        showEngineToast("เปิด Auto-Play ไม่ได้ (จบเกมแล้ว)", "Game Over");
+        return false;
+      }
+      clearAutoTimers();
+      userPrefs.autoPlay = true;
+      autoLastPlayedPosKey = "";
+      autoPendingMove = null;
+      autoRetryCount = 0;
+      setAutoState("WAITING_TURN", "");
+      const chip = [userPrefs.autoPlayMode.toUpperCase(), sourceLabel || "Esc หยุด"].join(" · ");
+      showEngineToast("เปิด Auto-Play", chip);
+      requestBridgeScan(true);
+      return true;
+    }
+    stopAutoPlay("ปิด Auto-Play", sourceLabel, "OFF");
+    return true;
+  }
+
+  function stopAutoPlay(toastTitle = "หยุด Auto-Play", chipText = "", nextState = "STOPPED") {
+    const wasOn = userPrefs.autoPlay;
+    clearAutoTimers();
+    userPrefs.autoPlay = false;
+    autoPendingMove = null;
+    autoRetryCount = 0;
+    setAutoState(nextState, toastTitle);
+    if (wasOn || nextState === "STOPPED") {
+      showEngineToast(toastTitle, chipText);
+    }
+  }
+
+  function chooseAutoMove(lines, turn) {
+    const valid = (lines || []).filter((l) => l && typeof l.move === "string" && l.move.length >= 4);
+    if (valid.length === 0) return null;
+
+    const top = valid.find((l) => l.rank === 1) || valid[0];
+    if (userPrefs.autoPlayMode !== "human" || valid.length < 2 || top.score_type === "mate") {
+      return top;
+    }
+
+    const sign = turn === "b" ? -1 : 1;
+    const topPov = (top.score || 0) * sign;
+    const maxLoss = Math.max(0, userPrefs.autoPlayMaxCpLoss || 40);
+
+    const candidates = valid.filter((l) => {
+      if (l.score_type === "mate") return false;
+      const pov = (l.score || 0) * sign;
+      return topPov - pov <= maxLoss;
+    });
+
+    if (candidates.length <= 1) return top;
+
+    // Slight bias toward stronger lines while preserving variety
+    const weights = candidates.map((l) => {
+      const diff = Math.max(0, topPov - (l.score || 0) * sign);
+      return 1 / (1 + diff / 20);
+    });
+    const total = weights.reduce((a, b) => a + b, 0);
+    let r = Math.random() * total;
+    for (let i = 0; i < candidates.length; i++) {
+      r -= weights[i];
+      if (r <= 0) return candidates[i];
+    }
+    return candidates[0];
+  }
+
+  function computeAutoDelayMs(lines, turn) {
+    if (userPrefs.autoPlayMode === "fast") {
+      return 100 + Math.floor(Math.random() * 150);
+    }
+    const minD = Math.max(100, userPrefs.autoPlayMinDelay || 600);
+    const maxD = Math.max(minD, userPrefs.autoPlayMaxDelay || 1800);
+    let delay = minD + Math.random() * (maxD - minD);
+
+    if (userPrefs.autoPlayMode === "human" && lines && lines.length > 0) {
+      const top = lines[0];
+      const second = lines[1];
+      if (top.score_type === "mate") {
+        delay *= 0.65;
+      } else if (second && second.score_type !== "mate") {
+        const sign = turn === "b" ? -1 : 1;
+        const gap = Math.abs((top.score - second.score) * sign);
+        if (gap >= 250) {
+          // Obvious / forced move
+          delay *= 0.72;
+        } else if (gap <= 35) {
+          // Complex / close position: take slightly longer
+          delay *= 1.3;
+        }
+      }
+      delay = Math.max(150, Math.min(maxD * 1.4, delay));
+    }
+    return Math.round(delay);
+  }
+
+  function evaluateAutoPlayCandidate(msg) {
+    if (!userPrefs.autoPlay) return;
+    if (document.hidden) {
+      stopAutoPlay("หยุด Auto-Play (สลับแท็บ)", "Safety", "STOPPED");
+      return;
+    }
+    if (!isConnected || lastBridgeGameOver) return;
+    if (!lastRawFen || !isMyTurn(lastRawFen)) {
+      clearAutoTimers();
+      autoPendingMove = null;
+      setAutoState("WAITING_TURN");
+      return;
+    }
+
+    const curPosKey = getPosKey(lastRawFen);
+    const anaPosKey = getPosKey(msg.fen || "");
+    if (!curPosKey || curPosKey !== anaPosKey) return;
+    if (curPosKey === autoLastPlayedPosKey) return;
+    if (autoState === "MOVING" || autoState === "VERIFYING") return;
+
+    // Engine returned bestmove (none) => likely checkmate/stalemate
+    if (msg.final && (!msg.bestmove || msg.bestmove === "(none)")) {
+      stopAutoPlay("หยุด Auto-Play (ไม่มีตาเดิน)", "Game Over", "STOPPED");
+      return;
+    }
+
+    const lines = msg.lines || [];
+    const topDepth = lines[0]?.depth || 0;
+    const minDepth = userPrefs.autoPlayMode === "fast" ? Math.min(6, userPrefs.autoPlayMinDepth) : userPrefs.autoPlayMinDepth;
+    const ready = !!msg.final || topDepth >= minDepth;
+
+    if (!ready) {
+      if (autoState !== "THINKING") setAutoState("THINKING", `d${topDepth}/${minDepth}`);
+      return;
+    }
+
+    // If a move is already scheduled for this exact position, don't reschedule on deeper updates
+    if (autoState === "DELAY" && autoPendingMove && autoPendingMove.posKey === curPosKey) {
+      return;
+    }
+
+    const turn = lastRawFen.split(" ")[1] || "w";
+    const chosen = chooseAutoMove(lines, turn);
+    const chosenMove = chosen?.move || msg.bestmove;
+    if (!chosenMove || chosenMove.length < 4) return;
+
+    const chosenRank = chosen?.rank || 1;
+    const delayMs = computeAutoDelayMs(lines, turn);
+    autoPendingMove = {
+      move: chosenMove,
+      posKey: curPosKey,
+      fenBefore: lastRawFen,
+      rank: chosenRank,
+      delayMs
+    };
+    setAutoState("DELAY", `${chosenMove} · ${(delayMs / 1000).toFixed(1)}s`);
+
+    if (autoDelayTimer) clearTimeout(autoDelayTimer);
+    autoDelayTimer = setTimeout(() => {
+      autoDelayTimer = null;
+      dispatchAutoMove();
+    }, delayMs);
+  }
+
+  function dispatchAutoMove() {
+    if (!userPrefs.autoPlay || !autoPendingMove) return;
+    if (document.hidden) {
+      stopAutoPlay("หยุด Auto-Play (สลับแท็บ)", "Safety", "STOPPED");
+      return;
+    }
+    if (lastBridgeGameOver) {
+      stopAutoPlay("หยุด Auto-Play (จบเกมแล้ว)", "Game Over", "STOPPED");
+      return;
+    }
+    const curPosKey = getPosKey(lastRawFen);
+    if (!curPosKey || curPosKey !== autoPendingMove.posKey || !isMyTurn(lastRawFen)) {
+      autoPendingMove = null;
+      setAutoState("WAITING_TURN");
+      return;
+    }
+
+    const attemptId = ++autoAttemptSeq;
+    autoPendingMove.attemptId = attemptId;
+    setAutoState("MOVING", autoPendingMove.move);
+
+    window.postMessage(
+      {
+        source: "CHESS_ENGINE_DO_MOVE",
+        move: autoPendingMove.move,
+        rank: autoPendingMove.rank,
+        meta: {
+          attemptId,
+          source: "auto",
+          fenBefore: autoPendingMove.fenBefore
+        }
+      },
+      "*"
+    );
+
+    if (autoVerifyTimer) clearTimeout(autoVerifyTimer);
+    autoVerifyTimer = setTimeout(() => {
+      autoVerifyTimer = null;
+      if (!userPrefs.autoPlay || !autoPendingMove || autoPendingMove.attemptId !== attemptId) return;
+      handleAutoMoveOutcome(false, "Verify timeout");
+    }, 1200);
+  }
+
+  function handleAutoMoveOutcome(ok, errMsg = "") {
+    if (autoVerifyTimer) {
+      clearTimeout(autoVerifyTimer);
+      autoVerifyTimer = null;
+    }
+    if (!userPrefs.autoPlay || !autoPendingMove) return;
+
+    if (ok) {
+      autoLastPlayedPosKey = autoPendingMove.posKey;
+      autoPendingMove = null;
+      autoRetryCount = 0;
+      setAutoState("WAITING_TURN");
+      return;
+    }
+
+    if (autoRetryCount < 1) {
+      autoRetryCount++;
+      setAutoState("VERIFYING", `Retry ${autoRetryCount}/1`);
+      showEngineToast("ลองเดินซ้ำอีกครั้ง...", autoPendingMove.move);
+      if (autoDelayTimer) clearTimeout(autoDelayTimer);
+      autoDelayTimer = setTimeout(() => {
+        autoDelayTimer = null;
+        dispatchAutoMove();
+      }, 300);
+      return;
+    }
+
+    const failedMove = autoPendingMove.move;
+    stopAutoPlay(`หยุด Auto-Play: เดินไม่สำเร็จ (${failedMove})`, errMsg || "Retry failed", "STOPPED");
+  }
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden && userPrefs.autoPlay) {
+      stopAutoPlay("หยุด Auto-Play (สลับแท็บ)", "Safety", "STOPPED");
+    }
   });
 
   // ---------------------------------------------------------
@@ -285,17 +643,25 @@
           lastSentFen = "";
           requestBridgeScan(true);
         } else if (msg.type === "analysis") {
+          // Ignore stale analysis responses belonging to an earlier request_id
+          if (msg.request_id && activeRequestId && msg.request_id !== activeRequestId) {
+            return;
+          }
           currentLines = msg.lines || [];
           lastAnalysisFen = msg.fen || lastSentFen;
           renderOverlay(currentLines);
           renderEvalBar(currentLines);
           renderBadge(currentLines, msg.engine);
+          evaluateAutoPlayCandidate(msg);
         }
       } catch (e) {}
     };
 
     ws.onclose = () => {
       isConnected = false;
+      if (userPrefs.autoPlay) {
+        stopAutoPlay("หยุด Auto-Play (หลุดการเชื่อมต่อ)", "Offline", "STOPPED");
+      }
       scheduleReconnect();
     };
 
@@ -323,18 +689,36 @@
   }
 
   function submitFenIfNeeded(rawFen, force = false) {
-    if (!userPrefs.enabled && !userPrefs.showEvalBar && !userPrefs.showBadge) {
+    if (!userPrefs.enabled && !userPrefs.showEvalBar && !userPrefs.showBadge && !userPrefs.autoPlay) {
       clearOverlay();
       return;
     }
     if (!rawFen) return;
     lastRawFen = rawFen;
     const effectiveFen = applyTurnOverride(rawFen);
+    const posKey = getPosKey(rawFen);
+
+    if (userPrefs.autoPlay) {
+      // Cancel pending move if board position changed underneath us
+      if (autoPendingMove && posKey !== autoPendingMove.posKey) {
+        clearAutoTimers();
+        autoPendingMove = null;
+        autoRetryCount = 0;
+      }
+      if (!isMyTurn(rawFen)) {
+        setAutoState("WAITING_TURN");
+      } else if (posKey !== autoLastPlayedPosKey && autoState !== "MOVING" && autoState !== "VERIFYING") {
+        setAutoState("THINKING");
+      }
+    }
+
     if (!force && effectiveFen === lastSentFen) return;
 
     lastSentFen = effectiveFen;
+    const reqId = `r${++analysisReqSeq}`;
+    activeRequestId = reqId;
     if (ws && ws.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify({ type: "analyze", fen: effectiveFen }));
+      ws.send(JSON.stringify({ type: "analyze", fen: effectiveFen, request_id: reqId }));
     }
   }
 
@@ -349,7 +733,13 @@
   window.addEventListener("message", (event) => {
     if (event.source !== window) return;
     if (event.data?.source === "CHESS_ENGINE_MOVE_RESULT") {
-      const { ok, move, rank, error } = event.data;
+      const { ok, move, rank, error, moveSource, attemptId, verified } = event.data;
+      if (moveSource === "auto") {
+        if (autoPendingMove && attemptId === autoPendingMove.attemptId) {
+          handleAutoMoveOutcome(!!(ok && verified !== false), error || "Unchanged");
+        }
+        return;
+      }
       if (ok) {
         showEngineToast(`เดินตา #${rank}: ${move}`, `Quick Move`);
       } else {
@@ -360,9 +750,21 @@
     if (event.data?.source !== "CHESS_ENGINE_BRIDGE") {
       return;
     }
-    const { fen, flipped, status } = event.data;
+    const { fen, flipped, playingAs, gameOver, status } = event.data;
+    if (typeof playingAs === "string" && (playingAs === "w" || playingAs === "b")) {
+      lastBridgePlayingAs = playingAs;
+    }
+    if (typeof gameOver === "boolean") {
+      lastBridgeGameOver = gameOver;
+      if (gameOver && userPrefs.autoPlay) {
+        stopAutoPlay("หยุด Auto-Play (จบเกมแล้ว)", "Game Over", "STOPPED");
+      }
+    }
+    if (!fen && userPrefs.autoPlay) {
+      stopAutoPlay("หยุด Auto-Play (ไม่พบกระดาน)", "No Board", "STOPPED");
+    }
     if (status) {
-      if (fen && (userPrefs.turnMode === "w" || userPrefs.turnMode === "b")) {
+      if (fen && !gameOver && (userPrefs.turnMode === "w" || userPrefs.turnMode === "b")) {
         boardStatus = `อ่านกระดานสำเร็จ (บังคับตา${userPrefs.turnMode === "w" ? "ขาว" : "ดำ"})`;
       } else {
         boardStatus = status;
@@ -538,7 +940,7 @@
     scheduleSyncPosition();
     const badge = document.getElementById("chess-engine-eval-badge");
     if (badge) {
-      badge.style.display = userPrefs.showBadge ? "flex" : "none";
+      badge.style.display = userPrefs.showBadge || userPrefs.autoPlay ? "flex" : "none";
     }
   }
 
@@ -968,7 +1370,7 @@
   }
 
   function renderBadge(lines, engine) {
-    if (!userPrefs.showBadge) {
+    if (!userPrefs.showBadge && !userPrefs.autoPlay) {
       const existing = document.getElementById("chess-engine-eval-badge");
       if (existing) existing.style.display = "none";
       return;
@@ -979,8 +1381,18 @@
     const top = lines[0];
     badge.textContent = "";
     const dot = document.createElement("span");
-    dot.className = "holo-dot";
+    dot.className = userPrefs.autoPlay ? "holo-dot is-auto" : "holo-dot";
     badge.appendChild(dot);
+
+    if (userPrefs.autoPlay) {
+      const autoChip = document.createElement("span");
+      autoChip.className = `auto-pill state-${autoState.toLowerCase()}`;
+      autoChip.textContent = autoStatusNote ? `AUTO · ${autoState} (${autoStatusNote})` : `AUTO · ${autoState}`;
+      badge.appendChild(autoChip);
+    }
+
+    if (!userPrefs.showBadge) return;
+
     if (!top) {
       const meta = document.createElement("span");
       meta.className = "eval-meta";
@@ -1018,7 +1430,10 @@
         boardStatus,
         prefs: userPrefs,
         serverState,
-        lines: currentLines
+        lines: currentLines,
+        autoState,
+        autoStatusNote,
+        gameOver: lastBridgeGameOver
       });
       return true;
     }
@@ -1029,9 +1444,19 @@
       return true;
     }
 
+    if (msg.type === "SET_AUTO_PLAY") {
+      const ok = setAutoPlayEnabled(!!msg.enabled, "Popup");
+      sendResponse({ ok, autoPlay: userPrefs.autoPlay, autoState });
+      return true;
+    }
+
     if (msg.type === "UPDATE_PREFS") {
-      Object.assign(userPrefs, msg.prefs);
-      chrome.storage.local.set(userPrefs);
+      const { autoPlay: incomingAutoPlay, ...restPrefs } = msg.prefs || {};
+      Object.assign(userPrefs, restPrefs);
+      if (typeof incomingAutoPlay === "boolean" && incomingAutoPlay !== userPrefs.autoPlay) {
+        setAutoPlayEnabled(incomingAutoPlay, "Popup");
+      }
+      chrome.storage.local.set(getPersistablePrefs());
       syncElementThemes();
       updateVisibilityStates();
       if (!userPrefs.enabled) {
@@ -1042,14 +1467,14 @@
       if (userPrefs.showEvalBar) {
         renderEvalBar(currentLines);
       }
-      if (userPrefs.showBadge) {
+      if (userPrefs.showBadge || userPrefs.autoPlay) {
         const activeEng = serverState?.engines?.find((e) => e.id === serverState.active_engine_id);
         renderBadge(currentLines, activeEng);
       }
-      if (userPrefs.enabled || userPrefs.showEvalBar || userPrefs.showBadge) {
+      if (userPrefs.enabled || userPrefs.showEvalBar || userPrefs.showBadge || userPrefs.autoPlay) {
         requestBridgeScan(true);
       }
-      sendResponse({ ok: true });
+      sendResponse({ ok: true, autoPlay: userPrefs.autoPlay, autoState });
       return true;
     }
 

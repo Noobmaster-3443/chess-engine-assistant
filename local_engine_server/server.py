@@ -267,8 +267,14 @@ class EngineStudioApp:
             fen = data.get("fen")
             depth = data.get("depth")
             multipv = data.get("multipv")
+            request_id = data.get("request_id")
             if fen:
-                await self.engine_mgr.analyze_fen(fen, depth=depth, multipv=multipv)
+                await self.engine_mgr.analyze_fen(
+                    fen,
+                    depth=depth,
+                    multipv=multipv,
+                    request_id=request_id,
+                )
 
         elif msg_type == "stop":
             await self.engine_mgr.stop_search()

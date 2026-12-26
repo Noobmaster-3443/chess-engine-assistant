@@ -432,11 +432,14 @@ class UCIEngineManager:
         self.current_engine_id: Optional[str] = None
         self.reader_task: Optional[asyncio.Task] = None
         self.current_fen: Optional[str] = None
+        self.current_request_id: Optional[str] = None
         self.last_fen: Optional[str] = None
         self.latest_lines: Dict[int, Dict[str, Any]] = {}
         self.supported_options: Dict[str, Dict[str, Any]] = {}
         self.on_analysis_callback: Optional[Callable[[Dict[str, Any]], Any]] = None
         self._lock = asyncio.Lock()
+        self._ready_event = asyncio.Event()
+        self._suppress_output = False
 
     def log(self, msg: str):
         self.on_log(msg)
@@ -547,7 +550,13 @@ class UCIEngineManager:
         await self._send("isready")
         await self._wait_for("readyok", timeout=8.0)
 
-    async def analyze_fen(self, fen: str, depth: Optional[int] = None, multipv: Optional[int] = None):
+    async def analyze_fen(
+        self,
+        fen: str,
+        depth: Optional[int] = None,
+        multipv: Optional[int] = None,
+        request_id: Optional[str] = None,
+    ):
         self.last_fen = fen
         async with self._lock:
             engine = self.config.get_active_engine()
@@ -559,7 +568,15 @@ class UCIEngineManager:
                 if not ok:
                     return
 
+            # Suppress stale info/bestmove lines until the engine acknowledges stop via readyok
+            self._suppress_output = True
+            self._ready_event.clear()
             await self._send("stop")
+            await self._send("isready")
+            try:
+                await asyncio.wait_for(self._ready_event.wait(), timeout=2.0)
+            except asyncio.TimeoutError:
+                pass
 
             if multipv is not None:
                 cur_mp = int(engine.get("option_values", {}).get("MultiPV", 2))
@@ -569,7 +586,9 @@ class UCIEngineManager:
                     await self._send(f"setoption name MultiPV value {int(multipv)}")
 
             self.current_fen = fen
+            self.current_request_id = request_id
             self.latest_lines = {}
+            self._suppress_output = False
             await self._send(f"position fen {fen}")
 
             mode = engine.get("search_mode", "Depth")
@@ -590,10 +609,12 @@ class UCIEngineManager:
 
     async def reanalyze_last(self):
         if self.last_fen:
-            await self.analyze_fen(self.last_fen)
+            await self.analyze_fen(self.last_fen, request_id=self.current_request_id)
 
     async def stop_search(self):
         async with self._lock:
+            self._suppress_output = True
+            self.current_request_id = None
             if self.process and self.process.returncode is None:
                 await self._send("stop")
 
@@ -658,6 +679,13 @@ class UCIEngineManager:
                 if not line:
                     continue
 
+                if line == "readyok":
+                    self._ready_event.set()
+                    continue
+
+                if self._suppress_output:
+                    continue
+
                 if line.startswith("info") and " pv " in line and " score " in line:
                     d_m = self.DEPTH_RE.search(line)
                     s_m = self.SCORE_RE.search(line)
@@ -698,6 +726,8 @@ class UCIEngineManager:
                                 "pv": [best],
                             }
                         await self._emit_update(final=True, bestmove=best)
+                    else:
+                        await self._emit_update(final=True, bestmove=None)
                 elif not line.startswith(("info ", "id ", "option ", "uciok", "readyok")):
                     self.log(f"[Engine] {line}")
         except asyncio.CancelledError:
@@ -714,8 +744,9 @@ class UCIEngineManager:
         payload = {
             "type": "analysis",
             "fen": self.current_fen,
+            "request_id": self.current_request_id,
             "final": final,
-            "bestmove": bestmove or (ordered[0]["move"] if ordered else None),
+            "bestmove": bestmove if final else (ordered[0]["move"] if ordered else None),
             "lines": ordered,
             "engine": self.config.get_active_engine(),
         }
