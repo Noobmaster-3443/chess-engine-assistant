@@ -538,6 +538,8 @@
     }, 650);
   }
 
+  let extStatePushTimer = null;
+
   function pushExtStateToServer(immediate = false) {
     if (!ws || ws.readyState !== WebSocket.OPEN) return;
     const sendNow = () => {
@@ -1149,7 +1151,9 @@
           evaluateAutoPlayCandidate(msg);
           pushExtStateToServer(false);
         }
-      } catch (e) {}
+      } catch (e) {
+        console.error("[Chess Engine Studio] WS message error:", e);
+      }
     };
 
     ws.onclose = () => {
