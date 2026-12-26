@@ -329,6 +329,67 @@ class EngineStudioApp:
                 self._refresh_all_safe()
                 await self._broadcast(self._build_state_payload())
 
+        elif msg_type == "update_session_scheduler":
+            updates = data.get("scheduler")
+            if isinstance(updates, dict):
+                status = self.config.update_session_scheduler(updates)
+                self.log(
+                    f"[scheduler] updated: enabled={status['enabled']} "
+                    f"{status['played']}/{status['total_games']} "
+                    f"(W:{status['wins']} L:{status['losses']} D:{status['draws']}) "
+                    f"next={status['current_target'].upper()}"
+                )
+                await self._apply_scheduler_engine(source="scheduler")
+                await self._broadcast(self._build_state_payload())
+
+        elif msg_type == "session_reset":
+            status = self.config.reset_session_scheduler()
+            self.log(
+                f"[scheduler] reset: 0/{status['total_games']} next={status['current_target'].upper()}"
+            )
+            self._show_toast_safe(
+                f"รีเซ็ตคิวแพ้-ชนะแล้ว · ตาต่อไป: {status['current_target'].upper()}"
+            )
+            await self._apply_scheduler_engine(source="scheduler")
+            await self._broadcast(self._build_state_payload())
+
+        elif msg_type == "session_game_start":
+            sched = self.config.get_session_scheduler()
+            if sched.get("enabled"):
+                game_id = str(data.get("game_id") or "")
+                target = self.config.start_session_game(game_id=game_id)
+                status = self.config.get_session_scheduler_status()
+                self.log(
+                    f"[scheduler] game_start {game_id or '-'}: "
+                    f"G{status['played'] + 1}/{status['total_games']} target={target.upper()}"
+                )
+                await self._apply_scheduler_engine(source="scheduler")
+                await self._broadcast(self._build_state_payload())
+
+        elif msg_type == "session_game_end":
+            sched = self.config.get_session_scheduler()
+            if sched.get("enabled"):
+                result = str(data.get("result") or "").strip().lower()
+                game_id = str(data.get("game_id") or "")
+                ok, rec_status = self.config.record_session_game_result(result, game_id=game_id)
+                status = self.config.get_session_scheduler_status()
+                if ok:
+                    msg_txt = (
+                        f"จบตา {status['played']}/{status['total_games']} ({result.upper()}) · "
+                        f"W:{status['wins']} L:{status['losses']} D:{status['draws']}"
+                    )
+                    if rec_status == "completed":
+                        msg_txt = f"ครบโควตา! {msg_txt}"
+                    else:
+                        msg_txt = f"{msg_txt} → ตาต่อไป: {status['current_target'].upper()}"
+                    self.log(f"[scheduler] {msg_txt}")
+                    self._show_toast_safe(msg_txt)
+                    if rec_status != "completed":
+                        await self._apply_scheduler_engine(source="scheduler")
+                    await self._broadcast(self._build_state_payload())
+                else:
+                    self.log(f"[scheduler] game_end ignored ({rec_status}): result={result} id={game_id}")
+
         elif msg_type == "update_settings":
             updates: Dict[str, Any] = {}
             for key in ("depth", "movetime", "multipv", "threads", "hash"):
@@ -352,6 +413,17 @@ class EngineStudioApp:
                 await self._broadcast(self._build_state_payload())
                 await self.engine_mgr.reanalyze_last()
 
+    async def _apply_scheduler_engine(self, source: str = "scheduler"):
+        eng_id = self.config.get_scheduled_engine_id()
+        if not eng_id:
+            return
+        if eng_id == self.config.data.get("active_engine_id"):
+            return
+        await self._switch_engine_with_notify(
+            engine_id=eng_id,
+            source=source,
+        )
+
     def _build_state_payload(self):
         return {
             "type": "state",
@@ -362,6 +434,7 @@ class EngineStudioApp:
                 "theme": self.theme_key,
             },
             "keybinds": self.config.get_keybinds(),
+            "session_scheduler": self.config.get_session_scheduler_status(),
         }
 
     # ---------------------------------------------------------

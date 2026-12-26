@@ -3,6 +3,7 @@
   let lastPostedFen = "";
   let lastPostedFlipped = null;
   let lastPostedGameOver = null;
+  let lastPostedGameResult = null;
   let lastPostedPlayingAs = null;
   let lastPostedClockBucket = null;
 
@@ -173,6 +174,71 @@
       if (r.width > 40 && r.height > 40) return true;
     }
     return false;
+  }
+
+  function detectGameResult(board, playingAs) {
+    try {
+      if (board?.game && typeof board.game.getGameResult === "function") {
+        const res = board.game.getGameResult();
+        if (res && res !== "ongoing") {
+          const asStr = typeof res === "string"
+            ? res.toLowerCase().trim()
+            : JSON.stringify(res).toLowerCase();
+          if (/\bdraw\b|stalemate|repetition|insufficient|1\/2|0\.5/.test(asStr)) {
+            return "draw";
+          }
+          if (asStr === "1-0" || asStr === "white" || /"winner":"w"|"winner":"white"|"result":"1-0"/.test(asStr)) {
+            return playingAs === "b" ? "loss" : "win";
+          }
+          if (asStr === "0-1" || asStr === "black" || /"winner":"b"|"winner":"black"|"result":"0-1"/.test(asStr)) {
+            return playingAs === "b" ? "win" : "loss";
+          }
+          if (asStr === "win" || asStr === "won") return "win";
+          if (asStr === "loss" || asStr === "lost") return "loss";
+        }
+      }
+    } catch (e) {}
+
+    const selectors = [
+      ".game-over-header-component .header-title-component",
+      ".game-over-header-component",
+      "[data-cy='game-over-modal'] .header-title-component",
+      ".game-over-modal-content .header-title-component",
+      ".game-over-modal-container",
+      ".game-over-modal-content"
+    ];
+    for (const sel of selectors) {
+      const el = document.querySelector(sel);
+      if (!el) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width < 20 || r.height < 12) continue;
+      const txt = (el.textContent || "").replace(/\s+/g, " ").trim().toLowerCase();
+      if (!txt) continue;
+
+      if (/\bdraw\b|stalemate|repetition|insufficient|agreement|50-move|เสมอ/.test(txt)) {
+        return "draw";
+      }
+      if (/you won|\bwon!\b|\bvictory\b|คุณชนะ/.test(txt)) {
+        return "win";
+      }
+      if (/you lost|\blost!\b|\bdefeat\b|คุณแพ้/.test(txt)) {
+        return "loss";
+      }
+      if (/white won|white wins|ขาวชนะ/.test(txt)) {
+        return playingAs === "b" ? "loss" : "win";
+      }
+      if (/black won|black wins|ดำชนะ/.test(txt)) {
+        return playingAs === "b" ? "win" : "loss";
+      }
+      if (/\b1-0\b/.test(txt)) {
+        return playingAs === "b" ? "loss" : "win";
+      }
+      if (/\b0-1\b/.test(txt)) {
+        return playingAs === "b" ? "win" : "loss";
+      }
+    }
+
+    return "unknown";
   }
 
   function getBoardPlayingAs(board, flipped) {
@@ -355,6 +421,7 @@
       if (force || lastPostedFen !== "__NONE__") {
         lastPostedFen = "__NONE__";
         lastPostedGameOver = false;
+        lastPostedGameResult = null;
         lastPostedPlayingAs = null;
         lastPostedClockBucket = null;
         window.postMessage(
@@ -362,6 +429,7 @@
             source: "CHESS_ENGINE_BRIDGE",
             fen: null,
             gameOver: false,
+            gameResult: null,
             playingAs: null,
             clockSec: null,
             status: "ไม่พบกระดานหมากรุกในหน้านี้"
@@ -391,12 +459,14 @@
               board.getAttribute?.("flipped") === "true";
           }
           const playingAs = getBoardPlayingAs(board, flipped);
+          const gameResult = gameOver ? detectGameResult(board, playingAs) : null;
 
           if (
             !force &&
             fen === lastPostedFen &&
             flipped === lastPostedFlipped &&
             gameOver === lastPostedGameOver &&
+            gameResult === lastPostedGameResult &&
             playingAs === lastPostedPlayingAs &&
             clkBkt === lastPostedClockBucket
           ) {
@@ -405,6 +475,7 @@
           lastPostedFen = fen;
           lastPostedFlipped = flipped;
           lastPostedGameOver = gameOver;
+          lastPostedGameResult = gameResult;
           lastPostedPlayingAs = playingAs;
           lastPostedClockBucket = clkBkt;
 
@@ -415,6 +486,7 @@
               flipped,
               playingAs,
               gameOver,
+              gameResult,
               clockSec,
               status: gameOver
                 ? "จบเกมแล้ว"
@@ -429,18 +501,21 @@
 
     const domRes = extractDomFallback(board);
     const playingAs = getBoardPlayingAs(board, !!domRes?.flipped);
+    const gameResult = gameOver ? detectGameResult(board, playingAs) : null;
     if (
       domRes?.fen &&
       (force ||
         domRes.fen !== lastPostedFen ||
         domRes.flipped !== lastPostedFlipped ||
         gameOver !== lastPostedGameOver ||
+        gameResult !== lastPostedGameResult ||
         playingAs !== lastPostedPlayingAs ||
         clkBkt !== lastPostedClockBucket)
     ) {
       lastPostedFen = domRes.fen;
       lastPostedFlipped = domRes.flipped;
       lastPostedGameOver = gameOver;
+      lastPostedGameResult = gameResult;
       lastPostedPlayingAs = playingAs;
       lastPostedClockBucket = clkBkt;
       window.postMessage(
@@ -450,6 +525,7 @@
           flipped: !!domRes.flipped,
           playingAs,
           gameOver,
+          gameResult,
           clockSec,
           status: gameOver ? "จบเกมแล้ว" : domRes.status
         },

@@ -225,7 +225,11 @@
   let lastBridgeFlipped = false;
   let lastBridgePlayingAs = null;
   let lastBridgeGameOver = false;
+  let lastBridgeGameResult = null;
   let lastBridgeClockSec = null;
+  let currentSessionGameId = "";
+  let sessionGameEndSentForId = "";
+  let sessionEndRetryTimer = null;
   let currentLines = [];
   let serverState = { engines: [], active_engine_id: null, settings: { depth: 16, multipv: 2 } };
   let isConnected = false;
@@ -473,7 +477,66 @@
     nextGameCountdownEnd = 0;
   }
 
-  let extStatePushTimer = null;
+  function isSchedulerEnabled() {
+    return !!serverState?.session_scheduler?.enabled;
+  }
+
+  function clearSessionEndRetryTimer() {
+    if (sessionEndRetryTimer) {
+      clearTimeout(sessionEndRetryTimer);
+      sessionEndRetryTimer = null;
+    }
+  }
+
+  function ensureSessionGameStarted() {
+    if (!isSchedulerEnabled() || !ws || ws.readyState !== WebSocket.OPEN) return;
+    if (lastBridgeGameOver) return;
+    if (!currentSessionGameId) {
+      currentSessionGameId = `g_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      sessionGameEndSentForId = "";
+      ws.send(
+        JSON.stringify({
+          type: "session_game_start",
+          game_id: currentSessionGameId
+        })
+      );
+    }
+  }
+
+  function sendSessionGameEnd(rawResult) {
+    if (!isSchedulerEnabled() || !ws || ws.readyState !== WebSocket.OPEN) return;
+    const norm = String(rawResult || "").toLowerCase();
+    if (!["win", "loss", "draw"].includes(norm)) return;
+    if (!currentSessionGameId) {
+      currentSessionGameId = `g_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    }
+    if (sessionGameEndSentForId === currentSessionGameId) return;
+    clearSessionEndRetryTimer();
+    sessionGameEndSentForId = currentSessionGameId;
+    ws.send(
+      JSON.stringify({
+        type: "session_game_end",
+        game_id: currentSessionGameId,
+        result: norm
+      })
+    );
+  }
+
+  function handleSessionGameOver(rawResult) {
+    if (!isSchedulerEnabled()) return;
+    const norm = String(rawResult || "").toLowerCase();
+    if (["win", "loss", "draw"].includes(norm)) {
+      sendSessionGameEnd(norm);
+      return;
+    }
+    if (sessionEndRetryTimer) return;
+    // Wait briefly for game-over modal text to render on Chess.com
+    sessionEndRetryTimer = setTimeout(() => {
+      sessionEndRetryTimer = null;
+      if (!lastBridgeGameOver) return;
+      requestBridgeScan(true);
+    }, 650);
+  }
 
   function pushExtStateToServer(immediate = false) {
     if (!ws || ws.readyState !== WebSocket.OPEN) return;
@@ -1037,6 +1100,9 @@
             userPrefs.theme = msg.settings.theme;
             chrome.storage.local.set({ theme: msg.settings.theme });
           }
+          if (msg.session_scheduler?.enabled && lastRawFen && !lastBridgeGameOver && !currentSessionGameId) {
+            ensureSessionGameStarted();
+          }
           syncElementThemes();
           if (currentLines.length > 0) {
             renderOverlay(currentLines);
@@ -1194,7 +1260,7 @@
     if (event.data?.source !== "CHESS_ENGINE_BRIDGE") {
       return;
     }
-    const { fen, flipped, playingAs, gameOver, clockSec, status } = event.data;
+    const { fen, flipped, playingAs, gameOver, gameResult, clockSec, status } = event.data;
     if (typeof playingAs === "string" && (playingAs === "w" || playingAs === "b")) {
       lastBridgePlayingAs = playingAs;
     }
@@ -1203,14 +1269,28 @@
     } else if (clockSec === null) {
       lastBridgeClockSec = null;
     }
+    if (typeof gameResult === "string") {
+      lastBridgeGameResult = gameResult;
+    } else if (gameResult === null) {
+      lastBridgeGameResult = null;
+    }
     if (typeof gameOver === "boolean") {
       const wasGameOver = lastBridgeGameOver;
       lastBridgeGameOver = gameOver;
-      if (gameOver && !wasGameOver && userPrefs.autoPlay) {
-        handleGameOverTransition("Game Over");
+      if (gameOver && !wasGameOver) {
+        handleSessionGameOver(gameResult);
+        if (userPrefs.autoPlay) {
+          handleGameOverTransition("Game Over");
+        }
+      } else if (gameOver && wasGameOver && gameResult && gameResult !== "unknown") {
+        handleSessionGameOver(gameResult);
       } else if (!gameOver && wasGameOver) {
         // Fresh game started — reset per-game guards and resume automatically
         clearNextGameTimers();
+        clearSessionEndRetryTimer();
+        currentSessionGameId = "";
+        sessionGameEndSentForId = "";
+        ensureSessionGameStarted();
         gameCountedForCurrentGame = false;
         nextGameRetryCount = 0;
         autoLastPlayedPosKey = "";
@@ -1221,6 +1301,9 @@
           showEngineToast("เริ่มเกมใหม่แล้ว · Auto-Play พร้อมทำงาน", userPrefs.autoPlayMode.toUpperCase());
         }
       }
+    }
+    if (fen && !gameOver && isSchedulerEnabled() && !currentSessionGameId) {
+      ensureSessionGameStarted();
     }
     if (!fen && userPrefs.autoPlay) {
       if (userPrefs.autoPlayPersistent) {

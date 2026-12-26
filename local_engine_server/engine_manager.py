@@ -9,6 +9,18 @@ import time
 import uuid
 from typing import Callable, Optional, Dict, Any, List, Tuple
 
+from session_scheduler import (
+    apply_config_update as scheduler_apply_config_update,
+    build_public_status as scheduler_public_status,
+    default_session_scheduler,
+    is_session_complete as scheduler_is_complete,
+    normalize_session_scheduler,
+    record_game_result as scheduler_record_game_result,
+    reset_session as scheduler_reset_session,
+    select_engine_id as scheduler_select_engine_id,
+    start_game as scheduler_start_game,
+)
+
 
 def resolve_config_path() -> str:
     """Resolve config.json safely for both source execution and PyInstaller .exe builds."""
@@ -247,6 +259,7 @@ class ConfigStore:
                 "global_hotkeys": True,
             },
             "keybinds": default_keybinds(),
+            "session_scheduler": default_session_scheduler(),
         }
         if not os.path.exists(self.path):
             self._save(default)
@@ -261,6 +274,11 @@ class ConfigStore:
             default["active_engine_id"] = loaded.get("active_engine_id")
             default["settings"].update(loaded.get("settings", {}))
             default["keybinds"] = self._normalize_keybinds(loaded.get("keybinds"))
+            valid_ids = {str(e.get("id", "")) for e in engines if e.get("id")}
+            default["session_scheduler"] = normalize_session_scheduler(
+                loaded.get("session_scheduler"),
+                valid_engine_ids=valid_ids,
+            )
             return default
         except Exception:
             return default
@@ -288,6 +306,57 @@ class ConfigStore:
     def set_keybinds(self, keybinds: List[Dict[str, Any]]):
         self.data["keybinds"] = self._normalize_keybinds(keybinds)
         self.save()
+
+    def get_session_scheduler(self) -> Dict[str, Any]:
+        valid_ids = {str(e.get("id", "")) for e in self.data.get("engines", []) if e.get("id")}
+        raw = self.data.get("session_scheduler")
+        if not isinstance(raw, dict):
+            sched = default_session_scheduler()
+            self.data["session_scheduler"] = sched
+            return sched
+        if "queue" not in raw or "current_target" not in raw:
+            sched = normalize_session_scheduler(raw, valid_engine_ids=valid_ids)
+            self.data["session_scheduler"] = sched
+            return sched
+        return raw
+
+    def get_session_scheduler_status(self) -> Dict[str, Any]:
+        return scheduler_public_status(self.get_session_scheduler())
+
+    def update_session_scheduler(self, updates: Dict[str, Any]) -> Dict[str, Any]:
+        valid_ids = {str(e.get("id", "")) for e in self.data.get("engines", []) if e.get("id")}
+        sched = self.get_session_scheduler()
+        scheduler_apply_config_update(sched, updates, valid_engine_ids=valid_ids)
+        self.save()
+        return scheduler_public_status(sched)
+
+    def reset_session_scheduler(self) -> Dict[str, Any]:
+        sched = self.get_session_scheduler()
+        scheduler_reset_session(sched)
+        self.save()
+        return scheduler_public_status(sched)
+
+    def start_session_game(self, game_id: str = "") -> str:
+        sched = self.get_session_scheduler()
+        target = scheduler_start_game(sched, game_id=game_id)
+        self.save()
+        return target
+
+    def record_session_game_result(self, result: str, game_id: str = "") -> Tuple[bool, str]:
+        sched = self.get_session_scheduler()
+        ok, status = scheduler_record_game_result(sched, result=result, game_id=game_id)
+        if ok:
+            self.save()
+        return ok, status
+
+    def get_scheduled_engine_id(self) -> Optional[str]:
+        sched = self.get_session_scheduler()
+        if not sched.get("enabled") or scheduler_is_complete(sched):
+            return None
+        eng_id = scheduler_select_engine_id(sched)
+        if eng_id and self.get_engine(eng_id):
+            return eng_id
+        return None
 
     def _normalize_engine_record(self, eng: Dict[str, Any]):
         eng.setdefault("version", extract_version_from_id("", eng.get("path", "")))
@@ -394,6 +463,12 @@ class ConfigStore:
         for slot in self.data.get("keybinds", []):
             if slot.get("engine_id") == engine_id:
                 slot["engine_id"] = ""
+        sched = self.data.get("session_scheduler")
+        if isinstance(sched, dict):
+            if sched.get("win_engine_id") == engine_id:
+                sched["win_engine_id"] = ""
+            if sched.get("lose_engine_id") == engine_id:
+                sched["lose_engine_id"] = ""
         if self.data["active_engine_id"] == engine_id:
             self.data["active_engine_id"] = (
                 self.data["engines"][0]["id"] if self.data["engines"] else None
