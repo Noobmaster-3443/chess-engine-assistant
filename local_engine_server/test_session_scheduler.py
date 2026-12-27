@@ -129,7 +129,7 @@ class SessionSchedulerTests(unittest.TestCase):
         self.assertEqual(state["played"], 1)
         self.assertEqual(state["wins"], 1)
 
-    def test_rebalance_after_unexpected_loss_and_draw(self):
+    def test_strict_queue_ignores_actual_results_and_counts_draws(self):
         state = ss.default_session_scheduler()
         ss.apply_config_update(
             state,
@@ -140,34 +140,97 @@ class SessionSchedulerTests(unittest.TestCase):
                 "pattern": "strict_alternating",
             },
         )
-        # Game 1 intended win, actually lost!
-        self.assertEqual(state["current_target"], "win")
-        ok, _ = ss.record_game_result(state, "loss", "g1")
-        self.assertTrue(ok)
-        self.assertEqual(state["wins"], 0)
-        self.assertEqual(state["losses"], 1)
-        self.assertEqual(state["queue"].count("win"), 2)
-        self.assertEqual(state["queue"].count("loss"), 1)
+        # Initial queue is strictly [win, loss, win, loss]
+        self.assertEqual(state["queue"], ["win", "loss", "win", "loss"])
         self.assertEqual(state["current_target"], "win")
 
-        # Game 2 draws
-        ok, _ = ss.record_game_result(state, "draw", "g2")
+        # Game 1: intended win, actually lost -> queue must NOT rebuild, just advance
+        ok, st1 = ss.record_game_result(state, "loss", "g1")
         self.assertTrue(ok)
-        self.assertEqual(state["draws"], 1)
+        self.assertEqual(st1, "recorded")
+        self.assertEqual(state["played"], 1)
+        self.assertEqual(state["wins"], 0)
+        self.assertEqual(state["losses"], 1)
+        self.assertEqual(state["draws"], 0)
+        self.assertEqual(state["last_target"], "win")
+        self.assertEqual(state["queue"], ["loss", "win", "loss"])
+        self.assertEqual(state["current_target"], "loss")
+
+        # Game 2: intended loss, actually drew -> counts as 1 round and advances queue
+        ok, st2 = ss.record_game_result(state, "draw", "g2")
+        self.assertTrue(ok)
+        self.assertEqual(st2, "recorded")
         self.assertEqual(state["played"], 2)
-        self.assertIn(state["current_target"], ("win", "loss"))
+        self.assertEqual(state["draws"], 1)
+        self.assertEqual(state["last_target"], "loss")
+        self.assertEqual(state["queue"], ["win", "loss"])
+        self.assertEqual(state["current_target"], "win")
+
+        # Game 3: intended win, actually lost -> still strictly advances to loss
+        ok, st3 = ss.record_game_result(state, "loss", "g3")
+        self.assertTrue(ok)
+        self.assertEqual(st3, "recorded")
+        self.assertEqual(state["played"], 3)
+        self.assertEqual(state["queue"], ["loss"])
+        self.assertEqual(state["current_target"], "loss")
+
+        # Game 4: intended loss, actually won -> completes session after 4 rounds
+        ok, st4 = ss.record_game_result(state, "win", "g4")
+        self.assertTrue(ok)
+        self.assertEqual(st4, "completed")
+        self.assertTrue(ss.is_session_complete(state))
+        self.assertEqual(state["played"], 4)
+        self.assertEqual(state["wins"], 1)
+        self.assertEqual(state["losses"], 2)
+        self.assertEqual(state["draws"], 1)
+        self.assertEqual(state["queue"], [])
+
+    def test_shuffle_after_mismatch_preserves_remaining_queue_counts(self):
+        state = ss.default_session_scheduler()
+        ss.apply_config_update(
+            state,
+            {
+                "total_games": 6,
+                "target_wins": 3,
+                "target_losses": 3,
+                "pattern": "strict_alternating",
+            },
+        )
+        # Intended win, actual loss -> remaining queue has 2W and 3L
+        ss.record_game_result(state, "loss", "g1")
+        self.assertEqual(state["queue"].count("win"), 2)
+        self.assertEqual(state["queue"].count("loss"), 3)
+        ss.shuffle_remaining(state, rng=random.Random(7))
+        self.assertEqual(len(state["queue"]), 5)
+        self.assertEqual(state["queue"].count("win"), 2)
+        self.assertEqual(state["queue"].count("loss"), 3)
+
+    def test_total_games_update_mid_session_resizes_remaining_queue(self):
+        state = ss.default_session_scheduler()
+        ss.apply_config_update(state, {"total_games": 10, "win_rate": 50, "pattern": "strict_alternating"})
+        ss.record_game_result(state, "loss", "g1")
+        ss.record_game_result(state, "loss", "g2")
+        ss.apply_config_update(state, {"total_games": 6})
+        self.assertEqual(state["total_games"], 6)
+        self.assertEqual(state["played"], 2)
+        self.assertEqual(len(state["queue"]), 4)
+        pub = ss.build_public_status(state)
+        self.assertEqual(pub["remaining_games"], 4)
+        self.assertEqual(pub["remaining_wins"] + pub["remaining_losses"], 4)
 
     def test_shuffle_remaining_preserves_counts(self):
         state = ss.default_session_scheduler()
         ss.record_game_result(state, "win", "g1")
         ss.record_game_result(state, "loss", "g2")
+        before_w = state["queue"].count("win")
+        before_l = state["queue"].count("loss")
         ss.shuffle_remaining(state, rng=random.Random(99))
         self.assertEqual(state["played"], 2)
         self.assertEqual(state["wins"], 1)
         self.assertEqual(state["losses"], 1)
         self.assertEqual(len(state["queue"]), 98)
-        self.assertEqual(state["queue"].count("win"), 49)
-        self.assertEqual(state["queue"].count("loss"), 49)
+        self.assertEqual(state["queue"].count("win"), before_w)
+        self.assertEqual(state["queue"].count("loss"), before_l)
 
     def test_reset_clears_progress_and_keeps_settings(self):
         state = ss.default_session_scheduler()
