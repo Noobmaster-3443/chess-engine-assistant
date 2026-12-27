@@ -291,7 +291,7 @@ class EngineStudioApp:
             multipv = data.get("multipv")
             request_id = data.get("request_id")
             if fen:
-                if self.mobile_remote.running:
+                if self.mobile_remote.running and not self._is_active_engine_full_stockfish():
                     self.eval_snapshot.schedule(fen)
                 await self.engine_mgr.analyze_fen(
                     fen,
@@ -305,7 +305,7 @@ class EngineStudioApp:
             if isinstance(payload, dict):
                 self.ext_state = payload
                 ext_fen = payload.get("fen")
-                if ext_fen and self.mobile_remote.running:
+                if ext_fen and self.mobile_remote.running and not self._is_active_engine_full_stockfish():
                     self.eval_snapshot.schedule(str(ext_fen))
 
         elif msg_type == "stop":
@@ -923,10 +923,24 @@ class EngineStudioApp:
             pady=6,
         ).pack(side="right")
 
+    def _is_active_engine_full_stockfish(self) -> bool:
+        active = self.config.get_active_engine()
+        if not active:
+            return False
+        combined = f"{active.get('name', '')} {active.get('path', '')}".lower()
+        if "stockfish" not in combined or "fairy" in combined:
+            return False
+        opts = active.get("option_values", {})
+        if opts.get("UCI_LimitStrength"):
+            return False
+        if active.get("search_mode") == "Nodes" and int(active.get("search_value", 0)) < 10000:
+            return False
+        return True
+
     def _build_mobile_state(self) -> Dict[str, Any]:
         active = self.config.get_active_engine()
         current_fen = self.engine_mgr.last_fen or self.ext_state.get("fen")
-        if current_fen and self.mobile_remote.running:
+        if current_fen and self.mobile_remote.running and not self._is_active_engine_full_stockfish():
             try:
                 self.loop.call_soon_threadsafe(self.eval_snapshot.schedule, str(current_fen))
             except RuntimeError:
@@ -944,6 +958,7 @@ class EngineStudioApp:
                 "theme": self.theme_key,
             },
             "keybinds": self.config.get_keybinds(),
+            "session_scheduler": self.config.get_session_scheduler_status(),
             "last_analysis": self.last_analysis_line,
             "eval_snapshot": self.eval_snapshot.get_public_state(),
             "ext": self.ext_state,
@@ -954,7 +969,14 @@ class EngineStudioApp:
             return {"ok": False, "error": "invalid_payload"}
         cmd_type = str(data.get("type", "")).strip()
 
-        if cmd_type in ("select_engine", "update_settings"):
+        if cmd_type in (
+            "select_engine",
+            "update_settings",
+            "update_session_scheduler",
+            "session_shuffle",
+            "session_record_result",
+            "session_reset",
+        ):
             asyncio.run_coroutine_threadsafe(
                 self._handle_message(None, json.dumps(data)),
                 self.loop,

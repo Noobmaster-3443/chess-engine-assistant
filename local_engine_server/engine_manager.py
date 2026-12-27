@@ -524,6 +524,13 @@ class UCIEngineManager:
         self._lock = asyncio.Lock()
         self._ready_event = asyncio.Event()
         self._suppress_output = False
+        self._searching = False
+        self._last_emit_ts = 0.0
+        self._last_emit_best: Optional[str] = None
+        self._last_emit_depth = -1
+        self._emit_min_interval = 0.08
+        self._warm_pool: "OrderedDict[str, Dict[str, Any]]" = OrderedDict()
+        self._max_warm_engines = 2
 
     def log(self, msg: str):
         self.on_log(msg)
@@ -548,7 +555,34 @@ class UCIEngineManager:
                 "For Leela (Lc0), select lc0.exe instead of the .pb weights file."
             )
 
-        await self._stop_process_unlocked()
+        target_id = engine["id"]
+        if (
+            self.process
+            and self.process.returncode is None
+            and self.current_engine_id == target_id
+        ):
+            return True
+
+        # Park the currently running engine in the warm pool before switching
+        await self._park_current_engine_unlocked()
+
+        # Restore target engine from warm pool if still alive
+        warm = self._warm_pool.pop(target_id, None)
+        if warm and warm.get("process") and warm["process"].returncode is None:
+            self.process = warm["process"]
+            self.reader_task = warm.get("reader_task")
+            self.supported_options = warm.get("supported_options", {})
+            self.current_engine_id = target_id
+            self._searching = False
+            self._suppress_output = False
+            if self.reader_task is None or self.reader_task.done():
+                self.reader_task = asyncio.create_task(self._read_stdout_loop())
+            await self._apply_options_unlocked()
+            self.log(f"Switched instantly to warm engine: {engine['name']}")
+            return True
+        elif warm:
+            await self._terminate_entry(warm.get("process"), warm.get("reader_task"))
+
         self.supported_options = {}
 
         try:
@@ -579,6 +613,7 @@ class UCIEngineManager:
             await self._apply_options_unlocked()
 
             self.reader_task = asyncio.create_task(self._read_stdout_loop())
+            self._searching = False
             return True
         except Exception as e:
             self.log(f"Failed to start engine: {e}")
@@ -652,15 +687,17 @@ class UCIEngineManager:
                 if not ok:
                     return
 
-            # Suppress stale info/bestmove lines until the engine acknowledges stop via readyok
-            self._suppress_output = True
-            self._ready_event.clear()
-            await self._send("stop")
-            await self._send("isready")
-            try:
-                await asyncio.wait_for(self._ready_event.wait(), timeout=2.0)
-            except asyncio.TimeoutError:
-                pass
+            # Suppress stale info/bestmove lines only when interrupting an active search
+            if self._searching:
+                self._suppress_output = True
+                self._ready_event.clear()
+                await self._send("stop")
+                await self._send("isready")
+                try:
+                    await asyncio.wait_for(self._ready_event.wait(), timeout=2.0)
+                except asyncio.TimeoutError:
+                    pass
+                self._searching = False
 
             if multipv is not None:
                 cur_mp = int(engine.get("option_values", {}).get("MultiPV", 2))
@@ -672,6 +709,9 @@ class UCIEngineManager:
             self.current_fen = fen
             self.current_request_id = request_id
             self.latest_lines = {}
+            self._last_emit_ts = 0.0
+            self._last_emit_best = None
+            self._last_emit_depth = -1
             self._suppress_output = False
             await self._send(f"position fen {fen}")
 
@@ -679,6 +719,7 @@ class UCIEngineManager:
             val = int(depth if depth is not None else engine.get("search_value", 16))
             val = max(1, val)
 
+            self._searching = True
             if mode == "Nodes":
                 await self._send(f"go nodes {val}")
             elif mode == "Time":
@@ -699,34 +740,79 @@ class UCIEngineManager:
         async with self._lock:
             self._suppress_output = True
             self.current_request_id = None
-            if self.process and self.process.returncode is None:
+            if self.process and self.process.returncode is None and self._searching:
                 await self._send("stop")
+            self._searching = False
 
     async def shutdown(self):
         async with self._lock:
             await self._stop_process_unlocked()
+            for entry in list(self._warm_pool.values()):
+                await self._terminate_entry(entry.get("process"), entry.get("reader_task"))
+            self._warm_pool.clear()
 
-    async def _stop_process_unlocked(self):
-        if self.reader_task:
-            self.reader_task.cancel()
+    async def _park_current_engine_unlocked(self):
+        if not self.process or self.process.returncode is not None or not self.current_engine_id:
+            await self._stop_process_unlocked()
+            return
+        if self._searching:
+            self._suppress_output = True
+            self._ready_event.clear()
             try:
-                await self.reader_task
-            except asyncio.CancelledError:
-                pass
-            self.reader_task = None
-
-        if self.process:
-            try:
-                if self.process.returncode is None:
-                    await self._send("quit")
-                    try:
-                        await asyncio.wait_for(self.process.wait(), timeout=2.0)
-                    except asyncio.TimeoutError:
-                        self.process.kill()
+                await self._send("stop")
+                await self._send("isready")
+                await asyncio.wait_for(self._ready_event.wait(), timeout=1.0)
             except Exception:
                 pass
-            self.process = None
-            self.current_engine_id = None
+            self._searching = False
+
+        self._warm_pool[self.current_engine_id] = {
+            "process": self.process,
+            "reader_task": self.reader_task,
+            "supported_options": self.supported_options,
+        }
+        self._warm_pool.move_to_end(self.current_engine_id)
+        self.process = None
+        self.reader_task = None
+        self.current_engine_id = None
+        self.supported_options = {}
+
+        while len(self._warm_pool) > self._max_warm_engines:
+            _, oldest = self._warm_pool.popitem(last=False)
+            await self._terminate_entry(oldest.get("process"), oldest.get("reader_task"))
+
+    async def _terminate_entry(
+        self,
+        proc: Optional[asyncio.subprocess.Process],
+        reader_task: Optional[asyncio.Task],
+    ):
+        if reader_task:
+            reader_task.cancel()
+            try:
+                await reader_task
+            except asyncio.CancelledError:
+                pass
+        if proc:
+            try:
+                if proc.returncode is None and proc.stdin:
+                    proc.stdin.write(b"quit\n")
+                    await proc.stdin.drain()
+                    try:
+                        await asyncio.wait_for(proc.wait(), timeout=1.5)
+                    except asyncio.TimeoutError:
+                        proc.kill()
+            except Exception:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+
+    async def _stop_process_unlocked(self):
+        await self._terminate_entry(self.process, self.reader_task)
+        self.process = None
+        self.reader_task = None
+        self.current_engine_id = None
+        self._searching = False
 
     async def _send(self, cmd: str):
         if self.process and self.process.stdin:
@@ -794,9 +880,23 @@ class UCIEngineManager:
                             "move": pv_moves[0],
                             "pv": pv_moves[:6],
                         }
-                        await self._emit_update(final=False)
+                        # Throttle non-final updates to avoid flooding WebSocket/UI redraws
+                        now = time.monotonic()
+                        top = self.latest_lines.get(1)
+                        top_move = top["move"] if top else None
+                        top_depth = top["depth"] if top else -1
+                        if (
+                            top_move != self._last_emit_best
+                            or top_depth > self._last_emit_depth
+                            or (now - self._last_emit_ts) >= self._emit_min_interval
+                        ):
+                            self._last_emit_ts = now
+                            self._last_emit_best = top_move
+                            self._last_emit_depth = top_depth
+                            await self._emit_update(final=False)
 
                 elif line.startswith("bestmove"):
+                    self._searching = False
                     parts = line.split()
                     best = parts[1] if len(parts) > 1 else None
                     if best and best != "(none)":
