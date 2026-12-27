@@ -69,9 +69,25 @@ def remaining_quotas(state: Dict[str, Any]) -> Tuple[int, int, int]:
     target_losses = _safe_int(state.get("target_losses"), 50, 0, 10000)
     wins = _safe_int(state.get("wins"), 0, 0, 10000)
     losses = _safe_int(state.get("losses"), 0, 0, 10000)
-    rem_total = max(0, total - played) if total > 0 else max(0, (target_wins - wins) + (target_losses - losses))
-    rem_wins = max(0, target_wins - wins)
-    rem_losses = max(0, target_losses - losses)
+    queue = state.get("queue")
+    queue_items_ok = isinstance(queue, list) and all(item in ("win", "loss") for item in queue)
+    rem_total = (
+        max(0, total - played)
+        if total > 0
+        else (len(queue) if queue_items_ok else max(0, (target_wins - wins) + (target_losses - losses)))
+    )
+    if queue_items_ok and len(queue) == rem_total:
+        rem_wins = queue.count("win")
+        rem_losses = queue.count("loss")
+    elif played == 0 and total > 0 and target_wins + target_losses == total:
+        rem_wins = target_wins
+        rem_losses = target_losses
+    elif total > 0:
+        rem_wins = max(0, min(rem_total, _round_half_up(rem_total * (target_wins / total))))
+        rem_losses = rem_total - rem_wins
+    else:
+        rem_wins = max(0, target_wins - wins)
+        rem_losses = max(0, target_losses - losses)
     return rem_wins, rem_losses, rem_total
 
 
@@ -279,22 +295,39 @@ def rebalance_state(
     state: Dict[str, Any],
     force_rebuild: bool = False,
     rng: Optional[random.Random] = None,
+    counts_changed: bool = False,
 ) -> None:
-    rem_wins, rem_losses, _ = remaining_quotas(state)
+    total = _safe_int(state.get("total_games"), 100, 0, 10000)
+    played = _safe_int(state.get("played"), 0, 0, 10000)
+    target_wins = _safe_int(state.get("target_wins"), 50, 0, 10000)
+    target_losses = _safe_int(state.get("target_losses"), 50, 0, 10000)
+    wins = _safe_int(state.get("wins"), 0, 0, 10000)
+    losses = _safe_int(state.get("losses"), 0, 0, 10000)
     pattern = state.get("pattern", "natural_streaks")
     if pattern not in VALID_PATTERNS:
         pattern = "natural_streaks"
         state["pattern"] = pattern
 
     queue = state.get("queue")
-    valid_queue = (
-        isinstance(queue, list)
-        and all(item in ("win", "loss") for item in queue)
-        and queue.count("win") == rem_wins
-        and queue.count("loss") == rem_losses
-    )
+    queue_items_ok = isinstance(queue, list) and all(item in ("win", "loss") for item in queue)
+    rem_total = max(0, total - played) if total > 0 else (len(queue) if queue_items_ok else 0)
+    valid_queue = queue_items_ok and len(queue) == rem_total
 
     if force_rebuild or not valid_queue:
+        if rem_total == 0:
+            rem_wins, rem_losses = 0, 0
+        elif played == 0 and total > 0 and target_wins + target_losses == total:
+            rem_wins, rem_losses = target_wins, target_losses
+        elif not counts_changed and valid_queue:
+            rem_wins = queue.count("win")
+            rem_losses = queue.count("loss")
+        elif total > 0:
+            rem_wins = max(0, min(rem_total, _round_half_up(rem_total * (target_wins / total))))
+            rem_losses = rem_total - rem_wins
+        else:
+            rem_wins = max(0, target_wins - wins)
+            rem_losses = max(0, target_losses - losses)
+
         last = state.get("last_target") or None
         state["queue"] = build_schedule(
             rem_wins,
@@ -456,7 +489,8 @@ def apply_config_update(
         reset_session(state, rng=rng)
         return state
 
-    rebalance_state(state, force_rebuild=need_rebuild, rng=rng)
+    counts_changed = total_changed or rate_changed or wins_actually_changed or losses_actually_changed
+    rebalance_state(state, force_rebuild=need_rebuild, rng=rng, counts_changed=counts_changed)
     return state
 
 
@@ -501,7 +535,7 @@ def record_game_result(
         return False, "duplicate"
 
     intended = str(state.get("current_target", "win"))
-    state["last_target"] = norm_res if norm_res in ("win", "loss") else intended
+    state["last_target"] = intended if intended in ("win", "loss") else ""
     state["last_result"] = norm_res
     state["played"] = _safe_int(state.get("played"), 0, 0, 10000) + 1
 
@@ -516,16 +550,10 @@ def record_game_result(
         state["last_completed_game_id"] = gid
     state["current_game_id"] = ""
 
-    matched_queue = bool(
-        isinstance(state.get("queue"), list)
-        and state["queue"]
-        and state["queue"][0] == norm_res
-    )
-    if matched_queue:
+    # Strict queue: always advance to the next scheduled slot regardless of actual result (win/loss/draw)
+    if isinstance(state.get("queue"), list) and state["queue"]:
         state["queue"].pop(0)
-        rebalance_state(state, force_rebuild=False, rng=rng)
-    else:
-        rebalance_state(state, force_rebuild=True, rng=rng)
+    rebalance_state(state, force_rebuild=False, rng=rng)
 
     if is_session_complete(state):
         return True, "completed"

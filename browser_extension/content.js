@@ -399,7 +399,7 @@
         userPrefs.autoNextDelay = Math.max(1000, Math.min(30000, Math.round(res.autoNextDelay)));
       }
       if (typeof res.autoMaxGames === "number" && Number.isFinite(res.autoMaxGames)) {
-        userPrefs.autoMaxGames = Math.max(0, Math.min(200, Math.round(res.autoMaxGames)));
+        userPrefs.autoMaxGames = Math.max(0, Math.min(10000, Math.round(res.autoMaxGames)));
       }
       if (res.turnMode) userPrefs.turnMode = res.turnMode;
       if (res.theme && THEME_PALETTES[res.theme]) userPrefs.theme = res.theme;
@@ -588,7 +588,11 @@
   function applyPrefsUpdate(incoming, sourceLabel = "Popup") {
     const { autoPlay: incomingAutoPlay, ...restPrefs } = incoming || {};
     const prevNext = userPrefs.autoNextGame;
+    const prevMaxGames = userPrefs.autoMaxGames;
     Object.assign(userPrefs, restPrefs);
+    if (typeof userPrefs.autoMaxGames === "number" && Number.isFinite(userPrefs.autoMaxGames)) {
+      userPrefs.autoMaxGames = Math.max(0, Math.min(10000, Math.round(userPrefs.autoMaxGames)));
+    }
     if (userPrefs.autoPlayMode) {
       userPrefs.autoPlayMode = normalizeAutoMode(userPrefs.autoPlayMode);
     }
@@ -598,6 +602,22 @@
       if (lastBridgeGameOver && userPrefs.autoPlay) {
         handleGameOverTransition("Game Over");
       }
+    }
+    // Two-way sync: when Auto Next max games is updated to a positive value, sync scheduler total_games
+    if (
+      "autoMaxGames" in restPrefs &&
+      userPrefs.autoMaxGames > 0 &&
+      userPrefs.autoMaxGames !== prevMaxGames &&
+      ws &&
+      ws.readyState === WebSocket.OPEN &&
+      serverState?.session_scheduler?.total_games !== userPrefs.autoMaxGames
+    ) {
+      ws.send(
+        JSON.stringify({
+          type: "update_session_scheduler",
+          scheduler: { total_games: userPrefs.autoMaxGames }
+        })
+      );
     }
     if (typeof incomingAutoPlay === "boolean" && incomingAutoPlay !== userPrefs.autoPlay) {
       setAutoPlayEnabled(incomingAutoPlay, sourceLabel);
@@ -1116,6 +1136,20 @@
           if (msg.settings?.theme && THEME_PALETTES[msg.settings.theme]) {
             userPrefs.theme = msg.settings.theme;
             chrome.storage.local.set({ theme: msg.settings.theme });
+          }
+          // Two-way sync: mirror scheduler total_games into Auto Next max games
+          const schedTotal = msg.session_scheduler?.total_games;
+          if (
+            typeof schedTotal === "number" &&
+            Number.isFinite(schedTotal) &&
+            schedTotal > 0 &&
+            schedTotal <= 10000 &&
+            schedTotal !== userPrefs.autoMaxGames
+          ) {
+            userPrefs.autoMaxGames = Math.round(schedTotal);
+            chrome.storage.local.set(getPersistablePrefs());
+            refreshBadgeState();
+            pushExtStateToServer(false);
           }
           if (msg.session_scheduler?.enabled && lastRawFen && !lastBridgeGameOver && !currentSessionGameId) {
             ensureSessionGameStarted();

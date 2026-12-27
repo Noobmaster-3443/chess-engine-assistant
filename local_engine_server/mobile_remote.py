@@ -292,7 +292,7 @@ MOBILE_HTML = r"""<!DOCTYPE html>
           <select id="autoNextType"><option value="new">New Game</option><option value="rematch">Rematch</option></select>
         </div>
         <div class="field"><label>Delay (s)</label><input type="number" id="autoNextDelay" min="1" max="30" step="0.5" /></div>
-        <div class="field"><label>Max (0=∞)</label><input type="number" id="autoMaxGames" min="0" max="200" /></div>
+        <div class="field"><label>Max (0=∞)</label><input type="number" id="autoMaxGames" min="0" max="10000" /></div>
       </div>
     </div>
 
@@ -612,7 +612,7 @@ MOBILE_HTML = r"""<!DOCTYPE html>
           autoPlayMaxCpLoss: Math.max(0, Math.min(300, parseInt($("autoMaxCpLoss").value, 10) || 0)),
           autoNextType: $("autoNextType").value,
           autoNextDelay: Math.round(nextSec * 1000),
-          autoMaxGames: Math.max(0, Math.min(200, parseInt($("autoMaxGames").value, 10) || 0)),
+          autoMaxGames: Math.max(0, Math.min(10000, parseInt($("autoMaxGames").value, 10) || 0)),
           turnMode: $("turnMode").value,
           ...extra
         }

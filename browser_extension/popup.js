@@ -232,6 +232,9 @@ document.addEventListener("DOMContentLoaded", () => {
     if (schedTotal && document.activeElement !== schedTotal) {
       schedTotal.value = total;
     }
+    if (autoMaxGames && total > 0 && document.activeElement !== autoMaxGames) {
+      autoMaxGames.value = total;
+    }
     if (schedWinRate && document.activeElement !== schedWinRate) {
       schedWinRate.value = rate;
     }
@@ -446,7 +449,7 @@ document.addEventListener("DOMContentLoaded", () => {
       autoPlayMaxDelay.value = minSec.toFixed(1);
     }
     const nextSec = Math.max(1, Math.min(30, parseFloat(autoNextDelay?.value) || 3.0));
-    const maxGamesVal = Math.max(0, Math.min(200, parseInt(autoMaxGames?.value, 10) || 0));
+    const maxGamesVal = Math.max(0, Math.min(10000, parseInt(autoMaxGames?.value, 10) || 0));
     return {
       autoPlayMode: autoPlayMode ? autoPlayMode.value : "blitz",
       autoPlayMinDepth: Math.max(1, Math.min(30, parseInt(autoPlayMinDepth?.value, 10) || 10)),
@@ -515,12 +518,25 @@ document.addEventListener("DOMContentLoaded", () => {
   }
   if (autoNextType) autoNextType.addEventListener("change", () => sendPrefs());
   if (autoNextDelay) autoNextDelay.addEventListener("change", () => sendPrefs());
-  if (autoMaxGames) autoMaxGames.addEventListener("change", () => sendPrefs());
+  if (autoMaxGames) {
+    autoMaxGames.addEventListener("change", () => {
+      const val = Math.max(0, Math.min(10000, parseInt(autoMaxGames.value, 10) || 0));
+      autoMaxGames.value = val;
+      if (val > 0) {
+        const calc = calcTargetsFromRate(val, schedWinRate?.value ?? 50);
+        if (schedTotal) schedTotal.value = calc.total;
+        if (schedTargetWins) schedTargetWins.value = calc.wins;
+        if (schedTargetLosses) schedTargetLosses.value = calc.losses;
+      }
+      sendPrefs({ autoMaxGames: val });
+    });
+  }
   if (toggleScheduler) toggleScheduler.addEventListener("change", () => sendSchedulerUpdate());
   if (schedTotal) {
     schedTotal.addEventListener("change", () => {
       const calc = calcTargetsFromRate(schedTotal.value, schedWinRate?.value ?? 50);
       schedTotal.value = calc.total;
+      if (autoMaxGames) autoMaxGames.value = calc.total;
       if (schedTargetWins) schedTargetWins.value = calc.wins;
       if (schedTargetLosses) schedTargetLosses.value = calc.losses;
       sendSchedulerUpdate({ total_games: calc.total, win_rate: calc.rate });
